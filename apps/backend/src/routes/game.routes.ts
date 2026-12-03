@@ -10,10 +10,30 @@ const controller = new GameController();
  * /game:
  *   post:
  *     summary: Crear partida
- *     description: Crea una nova instància de partida.
+ *     description: Crea una nova partida amb ajustos opcionals. Si no s’indica cap model, s’aplica la configuració del servidor.
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name:
+ *                 type: string
+ *                 maxLength: 80
+ *               maxRounds:
+ *                 type: integer
+ *                 minimum: 1
+ *               difficulty:
+ *                 type: string
+ *                 enum: [easy, medium, hard, extreme]
+ *               generationModel:
+ *                 type: string
+ *                 enum: [gpt-6-luna, gpt-6.2-sol]
  *     responses:
  *       200:
- *         description: Partida creada.
+ *         description: Partida creada amb el model de generació efectiu.
+ *       400:
+ *         description: Ajustos de partida no vàlids.
  */
 gameRouter.get('/resolve', asyncHandler((req: Request, res: Response) => controller.resolveSession(req, res)));
 gameRouter.post('/', asyncHandler((req: Request, res: Response) => controller.createGame(req, res)));
@@ -22,7 +42,7 @@ gameRouter.post('/', asyncHandler((req: Request, res: Response) => controller.cr
  * /game/{id}/settings:
  *   patch:
  *     summary: Actualitzar ajustos de la sala d'espera
- *     description: Permet canviar el nombre de rondes i la dificultat abans de començar la partida.
+ *     description: Permet canviar el nombre de rondes, la dificultat i el model de generació a la sala d’espera.
  *     parameters:
  *       - in: path
  *         name: id
@@ -46,9 +66,17 @@ gameRouter.post('/', asyncHandler((req: Request, res: Response) => controller.cr
  *                 type: string
  *                 enum: [easy, medium, hard, extreme]
  *                 description: Nivell de dificultat
+ *               generationModel:
+ *                 type: string
+ *                 enum: [gpt-6-luna, gpt-6.2-sol]
+ *                 description: Model que generarà el cas
  *     responses:
  *       200:
  *         description: Ajustos actualitzats correctament.
+ *       400:
+ *         description: Ajustos no vàlids.
+ *       409:
+ *         description: La partida ja no és a la sala d’espera.
  */
 gameRouter.patch('/:id/settings', asyncHandler((req: Request, res: Response) => controller.updateSettings(req, res)));
 
@@ -203,6 +231,38 @@ gameRouter.get('/:id/clues/round/:roundNumber', asyncHandler((req: Request, res:
 
 /**
  * @openapi
+ * /game/{id}/clues/{clueId}/publish:
+ *   post:
+ *     summary: Enviar una pista ara
+ *     description: Publica al xat una pista pendent durant la ronda actual, encara que estigui prevista per a una altra ronda. Repetir la petició no torna a publicar la pista.
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *         description: ID de la partida
+ *       - in: path
+ *         name: clueId
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: ID de la pista
+ *     responses:
+ *       200:
+ *         description: La pista consta com a publicada.
+ *       400:
+ *         description: Identificadors no vàlids.
+ *       404:
+ *         description: Partida o pista no trobada.
+ *       409:
+ *         description: La partida no està en curs i la pista encara no s’ha publicat.
+ */
+gameRouter.post('/:id/clues/:clueId/publish', asyncHandler((req: Request, res: Response) => controller.publishClue(req, res)));
+
+/**
+ * @openapi
  * /game/{id}/players/{playerId}/secret:
  *   get:
  *     summary: Obtenir secret del jugador
@@ -261,7 +321,7 @@ gameRouter.post('/:id/timeline/log', asyncHandler((req: Request, res: Response) 
  * /game/{id}/debug:
  *   get:
  *     summary: Obtenir dades de depuració
- *     description: Retorna l'estat complet de la partida per a fins de depuració.
+ *     description: Retorna l’estat complet de la partida. Cada pista publicada inclou la ronda d’enviament i, si està disponible, el número de seqüència del missatge.
  *     parameters:
  *       - in: path
  *         name: id
@@ -414,6 +474,24 @@ gameRouter.get('/:id/players', asyncHandler((req: Request, res: Response) => con
  */
 gameRouter.get('/:id/solution', asyncHandler((req: Request, res: Response) => controller.getSolution(req, res)));
 
+/**
+ * @openapi
+ * /game/{id}/state:
+ *   get:
+ *     summary: Obtenir l’estat de la partida
+ *     description: Retorna la fase, la ronda i els ajustos actuals, inclòs el model de generació efectiu.
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *         description: ID de la partida
+ *     responses:
+ *       200:
+ *         description: Estat actual de la partida.
+ */
 gameRouter.get('/:id/state', asyncHandler((req: Request, res: Response) => controller.getState(req, res)));
 
 /**

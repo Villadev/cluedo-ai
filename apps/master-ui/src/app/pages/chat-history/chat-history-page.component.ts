@@ -1,17 +1,17 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
-import { auditTime, catchError, filter, map, merge, of, Subject, switchMap } from 'rxjs';
+import { auditTime, catchError, filter, finalize, map, merge, of, Subject, switchMap } from 'rxjs';
 import { ChatViewComponent } from '../../components/chat-view/chat-view.component';
-import { ChatHistoryMessage, GameApiService } from '../../services/game-api.service';
+import { GameApiService } from '../../services/game-api.service';
 import { WebSocketService } from '../../services/websocket.service';
 
 interface TrackingSnapshot {
   state: string;
   roundNumber: number;
-  game: { maxRounds: number; chatHistory: ChatHistoryMessage[] };
+  game: { maxRounds: number };
   players: { id: string; nickname: string; type: string; askedThisRound: boolean; accusedThisRound: boolean; isEliminated?: boolean }[];
-  clues: { id: string; text: string; roundNumber: number }[];
+  clues: { id: string; text: string; roundNumber: number; publication?: { roundNumber: number; sequenceId?: number } }[];
 }
 
 @Component({
@@ -37,7 +37,7 @@ interface TrackingSnapshot {
                   }
                 </ul>
               </details>
-              <button type="button" (click)="forceRound(id)" [disabled]="advancing()">
+              <button type="button" (click)="forceRound(id)" [disabled]="advancing() || publishingClueId() !== null">
                 {{ advancing() ? 'Avançant…' : game.roundNumber >= game.game.maxRounds ? 'Finalitzar partida' : 'Forçar ronda' }}
               </button>
             }
@@ -55,13 +55,26 @@ interface TrackingSnapshot {
           <div class="chat"><app-chat-view [gameId]="id" /></div>
           <section class="surface-panel panel clues" aria-labelledby="clues-title" tabindex="0">
             <h2 id="clues-title">Pistes</h2>
+            @if (clueError()) { <p class="text-red-600" role="alert">{{ clueError() }}</p> }
             @for (group of clueGroups(); track group.round) {
               <h3>Ronda {{ group.round }}</h3>
               <ol>
                 @for (clue of group.entries; track clue.id) {
                   <li>
-                    <strong>{{ clue.published ? 'Publicada' : 'Pendent' }}</strong>
+                    <strong>
+                      @if (clue.publication; as publication) {
+                        Publicada a la ronda {{ publication.roundNumber }}
+                      } @else {
+                        Pendent
+                      }
+                    </strong>
                     <p>{{ clue.text }}</p>
+                    @if (!clue.publication && snapshot()?.state === 'PLAYING') {
+                      <button type="button" class="publish-clue"
+                        (click)="publishClue(id, clue.id)" [disabled]="publishingClueId() !== null || advancing()">
+                        {{ publishingClueId() === clue.id ? 'Enviant…' : 'Enviar ara' }}
+                      </button>
+                    }
                   </li>
                 }
               </ol>
@@ -90,6 +103,10 @@ interface TrackingSnapshot {
     .clues li + li { margin-top: .55rem; }
     .clues strong { color: var(--brand-accent-text); font-family: var(--brand-mono); font-size: .8rem; }
     .clues p { margin: .25rem 0; }
+    .publish-clue { margin-top: .5rem; min-height: 44px; }
+    button.publish-clue { color: var(--brand-accent-text); }
+    button.publish-clue:enabled:hover { background: var(--brand-accent-surface); }
+    button:disabled { opacity: .6; cursor: default; }
     button { border: 1px solid var(--surface-border); border-radius: .6rem; padding: .65rem 1rem; background: var(--surface-hover); color: var(--master-blue); cursor: pointer; }
     button[aria-pressed='true'] { background: var(--primary-color); color: var(--primary-color-text); }
     .view-switch { display: none; }
@@ -107,6 +124,8 @@ export class ChatHistoryPageComponent {
   protected readonly view = signal<'chat' | 'clues'>('chat');
   protected readonly advancing = signal(false);
   protected readonly actionError = signal('');
+  protected readonly clueError = signal('');
+  protected readonly publishingClueId = signal<string | null>(null);
   protected readonly refresh = new Subject<void>();
   protected readonly snapshot = toSignal(toObservable(this.gameId).pipe(
     switchMap(id => {
@@ -116,7 +135,10 @@ export class ChatHistoryPageComponent {
         of(null),
         this.refresh,
         this.socket.events$.pipe(
-          filter(({ event }) => ['game_state_update', 'game_state_updated', 'resync_data'].includes(event)),
+          filter(({ event, payload }) =>
+            ['game_state_update', 'game_state_updated', 'resync_data'].includes(event) ||
+            (event === 'chat_message' && payload?.type === 'clue')
+          ),
           auditTime(100)
         )
       ).pipe(switchMap(() => this.api.getDebug(id).pipe(
@@ -136,21 +158,38 @@ export class ChatHistoryPageComponent {
     const snapshot = this.snapshot();
     if (!snapshot) return [];
     const rounds = [...new Set(snapshot.clues.map(clue => clue.roundNumber))].sort((a, b) => a - b);
-    return rounds.map(round => {
-      const published = snapshot.game.chatHistory.filter(message => message.type === 'clue' && message.roundNumber === round);
-      const legacy = published.filter(message => !message.clueId);
-      const entries = snapshot.clues.filter(clue => clue.roundNumber === round).map(clue => {
-        const message = published.find(entry => entry.clueId === clue.id) ?? legacy.shift();
-        return { id: clue.id, text: message?.message ?? clue.text, published: !!message, order: message?.sequenceId };
-      });
-      entries.sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity));
-      return { round, entries };
-    });
+    return rounds.map(round => ({
+      round,
+      entries: snapshot.clues.filter(clue => clue.roundNumber === round).sort((a, b) => {
+        if (!!a.publication !== !!b.publication) return a.publication ? -1 : 1;
+        return (a.publication?.sequenceId ?? Number.MAX_SAFE_INTEGER)
+          - (b.publication?.sequenceId ?? Number.MAX_SAFE_INTEGER);
+      })
+    }));
   });
+
+  protected publishClue(gameId: string, clueId: string): void {
+    if (this.snapshot()?.state !== 'PLAYING' || this.publishingClueId() || this.advancing()) return;
+
+    this.publishingClueId.set(clueId);
+    this.clueError.set('');
+    const errorMessage = 'No s’ha pogut enviar la pista.';
+    this.api.publishClue(gameId, clueId).pipe(
+      finalize(() => {
+        this.publishingClueId.set(null);
+        this.refresh.next();
+      })
+    ).subscribe({
+      next: response => {
+        if (!response.success) this.clueError.set(response.error || errorMessage);
+      },
+      error: error => this.clueError.set(error.error?.error || errorMessage)
+    });
+  }
 
   protected forceRound(id: string): void {
     const game = this.snapshot();
-    if (!game || game.state !== 'PLAYING' || this.advancing()) return;
+    if (!game || game.state !== 'PLAYING' || this.advancing() || this.publishingClueId()) return;
     if (game.roundNumber >= game.game.maxRounds && !window.confirm('Vols finalitzar la partida?')) return;
     this.advancing.set(true);
     this.actionError.set('');

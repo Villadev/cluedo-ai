@@ -4,6 +4,7 @@ import { Observable, tap } from 'rxjs';
 
 export type GameState = 'LOBBY' | 'GENERATING' | 'PLAYER_INFO' | 'PLAYING' | 'FINISHED' | 'NONE';
 export type WinnerType = 'INVESTIGATORS' | 'ASSASSIN';
+export type GenerationModel = 'gpt-6-luna' | 'gpt-6.2-sol';
 export type Difficulty = 'easy' | 'medium' | 'hard' | 'extreme';
 
 export interface Coartada {
@@ -62,6 +63,7 @@ export interface PublicGameView {
   maxRounds: number;
   tensionLevel: number;
   difficulty: Difficulty;
+  generationModel?: string;
   winnerPlayerId: string | null;
   winnerType: WinnerType | null;
   createdAt: string;
@@ -181,6 +183,7 @@ export interface GameStateInfo {
   roundNumber: number;
   maxRounds: number;
   difficulty: Difficulty;
+  generationModel?: string;
   winnerType: WinnerType | null;
   playerStatus?: PlayerStatus[];
   generationPhase?: string;
@@ -230,8 +233,8 @@ export class GameApiService {
     this.gameId.set(id);
   }
 
-  createGame(maxRounds: number = 5, name: string = 'Misteri', difficulty: Difficulty = 'hard'): Observable<ApiResponse<PublicGameView>> {
-    return this.http.post<ApiResponse<PublicGameView>>(`${this.baseUrl}/game`, { maxRounds, name, difficulty }).pipe(
+  createGame(maxRounds: number = 5, name: string = 'Misteri', difficulty: Difficulty = 'hard', generationModel?: GenerationModel): Observable<ApiResponse<PublicGameView>> {
+    return this.http.post<ApiResponse<PublicGameView>>(`${this.baseUrl}/game`, { maxRounds, name, difficulty, generationModel }).pipe(
       tap(response => {
         if (response.success && response.data?.id) {
           this.setGameId(response.data.id);
@@ -315,6 +318,12 @@ export class GameApiService {
     return this.http.delete<ApiResponse<GameResponse>>(`${this.baseUrl}/game/${gameId}/users/${userId}`);
   }
 
+  publishClue(gameId: string, clueId: string): Observable<ApiResponse<{ message: string }>> {
+    return this.http.post<ApiResponse<{ message: string }>>(
+      `${this.baseUrl}/game/${gameId}/clues/${encodeURIComponent(clueId)}/publish`, {}
+    );
+  }
+
   forceNextRound(gameId: string): Observable<ApiResponse<any>> {
     return this.http.post<ApiResponse<any>>(`${this.baseUrl}/game/${gameId}/force-next-round`, {});
   }
@@ -326,7 +335,7 @@ export class GameApiService {
   listAllGames(): Observable<ApiResponse<any[]>> {
     return this.http.get<ApiResponse<any[]>>(`${this.baseUrl}/game`);
   }
-  updateLobbySettings(gameId: string, settings: { maxRounds?: number, difficulty?: Difficulty }): Observable<ApiResponse<PublicGameView>> {
+  updateLobbySettings(gameId: string, settings: { maxRounds?: number, difficulty?: Difficulty, generationModel?: GenerationModel }): Observable<ApiResponse<PublicGameView>> {
     return this.http.patch<ApiResponse<PublicGameView>>(`${this.baseUrl}/game/${gameId}/settings`, settings);
   }
 }

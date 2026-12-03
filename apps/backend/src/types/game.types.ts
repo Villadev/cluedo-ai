@@ -72,6 +72,9 @@ export interface Turn {
   createdAt: string;
 }
 
+export const GENERATION_MODELS = ['gpt-6-luna', 'gpt-6.2-sol'] as const;
+export type GenerationModel = typeof GENERATION_MODELS[number];
+
 export type ClueType = 'rumor' | 'witness' | 'contradiction' | 'evidence';
 
 export interface Clue {
@@ -181,6 +184,7 @@ export interface Game {
   nextSequenceId: number;
   createdAt: string;
   updatedAt: string;
+  generationModel?: GenerationModel;
   // Private generation checkpoints are never included in public game views.
   generationCheckpoint?: { signature: string; steps: Record<string, unknown>; feedback?: string };
   // Generation Phase Metadata
@@ -242,6 +246,7 @@ export interface PublicPlayerView {
 }
 
 export interface PublicGameView {
+  generationModel: string;
   name?: string;
   code?: string;
   result?: GameResult;
@@ -409,7 +414,7 @@ export interface DebugData {
   game: Game;
   players: Player[];
   characters: Character[];
-  clues: Clue[];
+  clues: (Clue & { publication?: { roundNumber: number; sequenceId?: number } })[];
   roundNumber: number;
   nextSequenceId: number;
   state: GameState;

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, mock } from 'node:test';
 import { z } from 'zod';
+import { GameEngine } from '../engine/game-engine.js';
 import { openaiClient } from '../config/openai.js';
 import { env } from '../config/env.js';
 import { requestCompletion } from '../ai/openai-gateway.js';
@@ -74,6 +75,30 @@ for (const count of [3, 8, 12, 15]) test(`full generation assigns ${count} compl
     assert.ok(cluePrompt.includes('secretKnowledge') && cluePrompt.includes('coartada') && cluePrompt.includes('round1'));
     assert.equal(telemetryService.getForGame(game.id).summary.totalAttempts, f.calls.length);
   } finally { f.restore(); }
+});
+
+test('a lobby model change invalidates checkpoints and uses the selected model for the entire case', async () => {
+  const game = gameFor(3), store = memoryStore(game), ai = new AIService();
+  const f = fixture(game.players.map(player => player.nickname), { failRound: 2 });
+  await new CaseOrchestratorService(ai, store).generateCase(game.id, 'hard', 3);
+  f.restore();
+  assert.ok(store.getById(game.id)?.generationCheckpoint);
+  assert.ok(f.calls.every(call => call.model === 'gpt-6-luna'));
+
+  const engine = new GameEngine(store, ai);
+  engine.updateLobbySettings(game.id, { generationModel: 'gpt-6.2-sol' });
+  assert.equal(engine.getPublicState(game.id).generationModel, 'gpt-6.2-sol');
+  store.save({ ...store.getById(game.id)!, state: 'GENERATING' });
+
+  const retry = fixture(game.players.map(player => player.nickname));
+  try {
+    await engine.getOrchestrator().generateCase(game.id, 'hard', 3);
+    assert.equal(store.getById(game.id)?.state, 'PLAYER_INFO');
+    assert.ok(retry.kinds.includes('basic'));
+    assert.ok(retry.kinds.includes('review'));
+    assert.ok(retry.calls.every(call => call.model === 'gpt-6.2-sol' && call.reasoning_effort === 'low'));
+    assert.equal(env.OPENAI_MODEL, 'gpt-6-luna');
+  } finally { retry.restore(); }
 });
 
 test('missing profile is rejected and retried, never replaced with a generic character', async () => {

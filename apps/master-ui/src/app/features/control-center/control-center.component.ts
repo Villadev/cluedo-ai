@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { ButtonModule } from 'primeng/button';
 import { Subscription } from 'rxjs';
-import { Difficulty, GameApiService, GameState, PlayerStatus, SolutionResponse } from '../../services/game-api.service';
+import { Difficulty, GameApiService, GameState, GenerationModel, PlayerStatus, SolutionResponse } from '../../services/game-api.service';
 import { WebSocketService } from '../../services/websocket.service';
 import { GameStateService } from '../../services/game-state.service';
 import { GenerationStatusCardComponent } from "../../components/generation-status-card/generation-status-card.component";
@@ -66,6 +66,14 @@ export class ControlCenterComponent implements OnInit, OnDestroy {
   protected readonly currentRound = signal<number>(0);
   protected readonly maxRounds = signal<number>(5);
   protected readonly difficulty = signal<Difficulty>('hard');
+  protected readonly generationModel = signal<string>('gpt-6-luna');
+  protected readonly generationModelOptions = [
+    { label: 'GPT-6 Luna', value: 'gpt-6-luna' },
+    { label: 'GPT-6.2 Sol', value: 'gpt-6.2-sol' }
+  ] as const;
+  protected readonly selectedGenerationModel = computed(() =>
+    this.generationModelOptions.find(option => option.value === this.generationModel())
+  );
   protected readonly winnerType = signal<string | null>(null);
   protected readonly playerStatus = signal<PlayerStatus[]>([]);
   protected readonly generationProgress = signal<GenerationProgress | null>(null);
@@ -181,6 +189,10 @@ export class ControlCenterComponent implements OnInit, OnDestroy {
       this.difficulty.set(payload.difficulty as Difficulty);
     }
 
+    if (typeof payload.generationModel === 'string') {
+      this.generationModel.set(payload.generationModel);
+    }
+
     if (payload.winnerType !== undefined) {
       this.winnerType.set(payload.winnerType);
     }
@@ -234,6 +246,7 @@ export class ControlCenterComponent implements OnInit, OnDestroy {
           this.currentRound.set(response.data.roundNumber);
           this.maxRounds.set(response.data.maxRounds);
           this.difficulty.set(response.data.difficulty);
+          if (response.data.generationModel) this.generationModel.set(response.data.generationModel);
           this.winnerType.set(response.data.winnerType);
           this.generationError.set(response.data.generationError || null);
           this.playersCount.set(response.data.playersCount || 0);
@@ -273,13 +286,16 @@ export class ControlCenterComponent implements OnInit, OnDestroy {
     this.loading.set(true);
     this.error.set(null);
     const selectedDifficulty = this.difficulty();
-    this.gameApiService.createGame(this.maxRounds(), this.newGameName().trim() || 'Misteri', selectedDifficulty).subscribe({
+    this.gameApiService.createGame(
+      this.maxRounds(), this.newGameName().trim() || 'Misteri', selectedDifficulty, this.selectedGenerationModel()?.value
+    ).subscribe({
       next: (response: any) => {
         if (!response.success) {
           this.error.set(response.error || 'Error al crear la partida');
         } else {
           this.gameCode.set(response.data?.code || response.data?.id || '');
           this.difficulty.set(response.data.difficulty);
+          if (response.data.generationModel) this.generationModel.set(response.data.generationModel);
         }
         this.loading.set(false);
       },
@@ -315,7 +331,7 @@ export class ControlCenterComponent implements OnInit, OnDestroy {
 
   protected startGame(): void {
     const id = this.gameId();
-    if (!id) return;
+    if (!id || this.loading()) return;
 
     this.loading.set(true);
     this.error.set(null);
@@ -477,6 +493,38 @@ export class ControlCenterComponent implements OnInit, OnDestroy {
         error: (err) => this.error.set(err.error?.error || 'Error al guardar la dificultat')
       });
     }
+  }
+
+  protected onGenerationModelChange(value: GenerationModel): void {
+    if (this.loading() || value === this.generationModel()) return;
+    const id = this.gameId();
+    if (!id && this.gameState() === 'NONE') {
+      this.generationModel.set(value);
+      return;
+    }
+    if (!id || this.gameState() !== 'LOBBY') return;
+
+    const previousModel = this.generationModel();
+    this.generationModel.set(value);
+    this.loading.set(true);
+    this.error.set(null);
+    const saveError = 'No s’ha pogut desar el model de generació.';
+    this.gameApiService.updateLobbySettings(id, { generationModel: value }).subscribe({
+      next: response => {
+        if (response.success) {
+          this.generationModel.set(response.data?.generationModel ?? value);
+        } else {
+          this.generationModel.set(previousModel);
+          this.error.set(response.error || saveError);
+        }
+        this.loading.set(false);
+      },
+      error: () => {
+        this.generationModel.set(previousModel);
+        this.error.set(saveError);
+        this.loading.set(false);
+      }
+    });
   }
 
   protected copyGameLink(): void {

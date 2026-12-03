@@ -24,13 +24,15 @@ import {
   AIServiceClue,
 DebugData,
   GameResult,
-  GenerationPhases
+  GenerationPhases,
+  GenerationModel
 } from '../types/game.types.js';
 import { generateId, nowIso } from '../utils/id.js';
 import { HttpError } from '../utils/http-error.js';
 import { telemetryService } from "../services/telemetry.service.js";
 import { errorLogger } from '../utils/error-logger.js';
 import { WEAPONS, LOCATIONS } from '../config/game-options.js';
+import { env } from '../config/env.js';
 
 const MAX_PLAYERS = 17;
 const MIN_SUSPECTS = 4;
@@ -79,7 +81,7 @@ export class GameEngine {
     }
   }
 
-  public createGame(maxRounds: number = 5, name: string = 'Misteri', difficulty: Difficulty = 'hard'): Game {
+  public createGame(maxRounds: number = 5, name: string = 'Misteri', difficulty: Difficulty = 'hard', generationModel?: GenerationModel): Game {
     const timestamp = nowIso();
     const game: Game = {
       id: generateId(),
@@ -98,6 +100,7 @@ export class GameEngine {
       maxRounds,
       tensionLevel: 0,
       difficulty,
+      generationModel,
       winnerPlayerId: null,
       winnerType: null,
       timeline: [],
@@ -266,6 +269,7 @@ export class GameEngine {
   public getPublicState(gameId: string, playerId?: string): PublicGameView {
     const game = this.getGameOrThrow(gameId);
     const player = playerId ? game.players.find(p => p.id === playerId) : undefined;
+    const publishedClueIds = new Set(game.chatHistory.filter(message => message.type === 'clue').map(message => message.clueId));
 
     return {
       id: game.id,
@@ -289,7 +293,7 @@ export class GameEngine {
         type: p.type
       })),
       clues: game.clues
-        .filter(c => c.roundNumber <= game.roundNumber)
+        .filter(c => c.roundNumber <= game.roundNumber || publishedClueIds.has(c.id))
         .map(c => ({
           id: c.id,
           text: c.text,
@@ -302,6 +306,7 @@ export class GameEngine {
       maxRounds: game.maxRounds,
       tensionLevel: game.tensionLevel,
       difficulty: game.difficulty,
+      generationModel: game.generationModel ?? env.OPENAI_MODEL,
       winnerPlayerId: game.winnerPlayerId,
       winnerType: game.winnerType,
       createdAt: game.createdAt,
@@ -332,8 +337,8 @@ export class GameEngine {
   }
 
   public async askQuestion(gameId: string, input: AskQuestionInput): Promise<{ game: Game, response: string }> {
-    const game = this.getGameOrThrow(gameId);
-    const player = this.getPlayerOrThrow(game, input.playerId);
+    let game = this.getGameOrThrow(gameId);
+    let player = this.getPlayerOrThrow(game, input.playerId);
 
     if (game.state !== GameStates.PLAYING) {
       throw new Error('La partida no està en curs');
@@ -347,10 +352,21 @@ export class GameEngine {
       throw new Error('Ja has fet una pregunta en aquesta ronda');
     }
 
-    const character = game.characters.find(c => c.id === player.characterId);
+    const roundNumber = game.roundNumber;
     const publicStateStr = JSON.stringify(this.getPublicState(game.id, player.id));
 
     const aiResult = await this.aiService.respondToQuestion(game.id, publicStateStr, input.question, game.difficulty);
+
+    // A clue or another player’s action may have been saved while the model was answering.
+    game = this.getGameOrThrow(gameId);
+    if (game.state !== GameStates.PLAYING || game.roundNumber !== roundNumber) {
+      throw new HttpError(409, 'La ronda ha canviat mentre es preparava la resposta.');
+    }
+    player = this.getPlayerOrThrow(game, input.playerId);
+    this.assertActivePlayer(player);
+    if (player.askedThisRound) {
+      throw new HttpError(409, 'Ja has fet una pregunta en aquesta ronda');
+    }
 
     const questionMsg: ChatMessage = {
       type: 'player',
@@ -481,18 +497,66 @@ export class GameEngine {
     this.store.save(game);
   }
 
+  private getCluePublications(game: Game): Map<string, ChatMessage> {
+    const publications = new Map<string, ChatMessage>();
+    const legacy: ChatMessage[] = [];
+    for (const message of game.chatHistory) {
+      if (message.type !== 'clue') continue;
+      if (message.clueId) {
+        if (!publications.has(message.clueId)) publications.set(message.clueId, message);
+      } else {
+        legacy.push(message);
+      }
+    }
+
+    // Older games stored only the message text and the round for automatic clues.
+    for (const message of legacy) {
+      const clue = game.clues.find(entry =>
+        !publications.has(entry.id) && entry.roundNumber === message.roundNumber &&
+        (entry.text || 'Pista no disponible temporalment') === message.message
+      );
+      if (clue) publications.set(clue.id, message);
+    }
+    return publications;
+  }
+
   private revealCluesForRound(game: Game, roundNumber: number): void {
-    for (const clue of game.clues.filter(entry => entry.roundNumber === roundNumber)) {
+    const publications = this.getCluePublications(game);
+    this.publishClues(game, game.clues.filter(clue =>
+      clue.roundNumber === roundNumber && !publications.has(clue.id)
+    ));
+  }
+
+  public publishClue(gameId: string, clueId: string): void {
+    const game = this.store.getById(gameId);
+    if (!game) throw new HttpError(404, 'Partida no trobada.');
+    const clue = game.clues.find(entry => entry.id === clueId);
+    if (!clue) throw new HttpError(404, 'Pista no trobada en aquesta partida.');
+    if (this.getCluePublications(game).has(clueId)) return;
+    if (game.state !== GameStates.PLAYING) {
+      throw new HttpError(409, 'Només es poden enviar pistes quan la partida està en curs.');
+    }
+    this.publishClues(game, [clue]);
+  }
+
+  private publishClues(game: Game, clues: Clue[]): void {
+    if (!clues.length) return;
+    const messages = clues.map(clue => {
       const text = clue.text || 'Pista no disponible temporalment';
       const { seq, timestamp } = this.pushSystemMessage(game, text, 'clue', clue.id);
       this.recordTimelineEvent(game, {
         type: 'CLUE',
-        roundNumber,
+        roundNumber: game.roundNumber,
         text,
         isTrue: clue.isTrue,
         description: `Pista revelada: ${text}`
       });
-      this.onSystemEvent?.(game.id, text, 'clue', roundNumber, seq, timestamp);
+      return { text, seq, timestamp };
+    });
+    game.updatedAt = nowIso();
+    this.store.save(game);
+    for (const { text, seq, timestamp } of messages) {
+      this.onSystemEvent?.(game.id, text, 'clue', game.roundNumber, seq, timestamp);
     }
   }
 
@@ -514,10 +578,10 @@ export class GameEngine {
     return game;
   }
 
-  public updateLobbySettings(gameId: string, settings: { maxRounds?: number, difficulty?: Difficulty }): Game {
+  public updateLobbySettings(gameId: string, settings: { maxRounds?: number, difficulty?: Difficulty, generationModel?: GenerationModel }): Game {
     const game = this.getGameOrThrow(gameId);
     if (game.state !== "LOBBY") {
-       throw new Error("Només es poden canviar els ajustos a la sala du0027espera");
+       throw new HttpError(409, "Només es poden canviar els ajustos a la sala d’espera.");
     }
 
     if (settings.maxRounds !== undefined) {
@@ -536,6 +600,10 @@ export class GameEngine {
           description: `Su0027ha canviat la dificultat a: ${settings.difficulty}`
         });
       }
+    }
+
+    if (settings.generationModel !== undefined) {
+      game.generationModel = settings.generationModel;
     }
 
     game.updatedAt = nowIso();
@@ -618,11 +686,19 @@ export class GameEngine {
 
   public getDebugData(gameId: string): DebugData {
     const game = this.getGameOrThrow(gameId);
+    const publications = this.getCluePublications(game);
     return {
       game,
       players: game.players,
       characters: game.characters,
-      clues: game.clues,
+      clues: game.clues.map(clue => {
+        const message = publications.get(clue.id);
+        return message ? {
+          ...clue,
+          text: message.message,
+          publication: { roundNumber: message.roundNumber ?? clue.roundNumber, sequenceId: message.sequenceId }
+        } : clue;
+      }),
       roundNumber: game.roundNumber,
       nextSequenceId: game.nextSequenceId,
       state: game.state,
@@ -742,6 +818,7 @@ export class GameEngine {
       nextSequenceId: game.nextSequenceId,
       maxRounds: game.maxRounds,
       difficulty: game.difficulty,
+      generationModel: game.generationModel ?? env.OPENAI_MODEL,
       winnerType: game.winnerType,
       result: this.getGameResult(game),
       generationPhase: game.generationPhase,
