@@ -30,6 +30,8 @@
 .field-group { display:flex; flex-direction:column; gap:.65rem; min-width:0; }
 .field-group label { font-size:.85rem; font-weight:700; color:var(--text-color); }
 .field-group input { width:100%; }
+.model-field { grid-column: 1 / -1; }
+.model-field select { width: min(100%, 22rem); }
 :host ::ng-deep .difficulty-field .p-selectbutton { display:flex; flex-wrap:wrap; gap:.35rem; }
 :host ::ng-deep .difficulty-field .p-selectbutton .p-button { flex:1 1 auto; border-radius:10px !important; border:1px solid var(--surface-border); background:var(--surface-overlay); color:var(--text-color); box-shadow:none; padding:.7rem .6rem; }
 :host ::ng-deep .difficulty-field .p-selectbutton .p-button.p-highlight { background:var(--primary-color); color:var(--primary-color-text); border-color:var(--primary-color); }

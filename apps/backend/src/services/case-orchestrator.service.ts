@@ -70,9 +70,10 @@ export class CaseOrchestratorService {
     const game = this.store.getById(gameId);
     if (!game) return;
 
+    const model = game.generationModel ?? env.OPENAI_MODEL;
     const signature = createHash('sha256').update(JSON.stringify({ version: 4,
       players: game.players.map(p => [p.id, p.nickname]), difficulty, maxRounds,
-      model: env.OPENAI_MODEL, batchSize: this.BATCH_SIZE,
+      model, batchSize: this.BATCH_SIZE,
       budgets: [env.OPENAI_MAX_TOKENS_JSON, env.OPENAI_MAX_TOKENS_CLUES, env.OPENAI_MAX_TOKENS_NARRATIVES, env.OPENAI_MAX_TOKENS_REVIEW]
     })).digest('hex');
     if (game.generationCheckpoint?.signature !== signature) {
@@ -115,7 +116,7 @@ export class CaseOrchestratorService {
         gameId, GenerationPhases.SKELETON, 'victim_name',
         sig => this.aiService.generateVictimName(
           gameId, skeleton.location!,
-          [...allowedPlayerNames, ...recent.flatMap(seed => seed.victim ? [seed.victim] : [])], sig
+          [...allowedPlayerNames, ...recent.flatMap(seed => seed.victim ? [seed.victim] : [])], sig, model
         ),
         globalController.signal
       );
@@ -146,7 +147,7 @@ export class CaseOrchestratorService {
         gameId,
         GenerationPhases.CHARACTERS,
         "characters_basic",
-        (sig) => this.aiService.generateBasicCharacters(gameId, fullCase, expectedCount, allowedPlayerNames, difficulty, sig),
+        (sig) => this.aiService.generateBasicCharacters(gameId, fullCase, expectedCount, allowedPlayerNames, difficulty, sig, model),
         globalController.signal
       );
 
@@ -166,7 +167,7 @@ export class CaseOrchestratorService {
               gameId,
               GenerationPhases.CHARACTERS,
               `characters_enrich_batch_${index}`,
-              (sig) => this.aiService.enrichCharacterProfilesBatch(gameId, fullCase, chunk, difficulty, index, sig),
+              (sig) => this.aiService.enrichCharacterProfilesBatch(gameId, fullCase, chunk, difficulty, index, sig, model),
               globalController.signal
           );
         }));
@@ -204,7 +205,7 @@ export class CaseOrchestratorService {
         gameId,
         GenerationPhases.NARRATIVES,
         "narratives",
-        (sig) => this.aiService.generateNarratives(gameId, fullCase as FullCase, difficulty, sig),
+        (sig) => this.aiService.generateNarratives(gameId, fullCase as FullCase, difficulty, sig, model),
         globalController.signal
       );
       fullCase.introductionNarrative = narratives.introductionNarrative;
@@ -221,13 +222,13 @@ export class CaseOrchestratorService {
       for (let round = 1; round <= maxRounds; round++) {
         fullCase.clues![`round${round}`] = await this.executeStep<AIServiceClue[]>(
           gameId, GenerationPhases.CLUES, `${CLUE_STEP_PREFIX}${round}`,
-          sig => this.aiService.generateClueRound(gameId, fullCase as FullCase, round, maxRounds, difficulty, sig),
+          sig => this.aiService.generateClueRound(gameId, fullCase as FullCase, round, maxRounds, difficulty, sig, model),
           globalController.signal
         );
       }
       const review = await this.executeStep<{ issues: { area: string; reason: string }[] }>(
         gameId, GenerationPhases.RECOVERY, CASE_REVIEW_STEP,
-        sig => this.aiService.reviewCase(gameId, fullCase as FullCase, sig), globalController.signal
+        sig => this.aiService.reviewCase(gameId, fullCase as FullCase, sig, model), globalController.signal
       );
       if (review.issues.length) throw new CaseReviewError(review.issues.map(i => i.area), review.issues.map(i => i.reason).join(' '));
       globalController.signal.throwIfAborted();

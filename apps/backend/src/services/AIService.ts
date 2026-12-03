@@ -93,7 +93,7 @@ export class AIService {
   }
 
   public async generateVictimName(
-    gameId: string, location: string, excludedNames: string[], signal?: AbortSignal
+    gameId: string, location: string, excludedNames: string[], signal?: AbortSignal, model?: string
   ): Promise<string> {
     const normalize = (name: string) => this.normalizeName(name.normalize('NFC').replace(/\s+/g, ' '));
     const excluded = new Set(excludedNames.map(normalize));
@@ -106,7 +106,7 @@ Retorna només el nom complet al camp «name».`;
         valid: name.length <= 100 && /^[\p{L}\p{M}·’'-]+(?: +[\p{L}\p{M}·’'-]+)+$/u.test(name)
           && !excluded.has(normalize(name))
       }),
-      3, signal
+      3, signal, env.OPENAI_MAX_TOKENS_JSON, model
     );
     return result.name.replace(/ +/g, ' ');
   }
@@ -117,7 +117,7 @@ Retorna només el nom complet al camp «name».`;
     expectedCount: number,
     allowedPlayerNames: string[],
     difficulty: Difficulty,
-    signal?: AbortSignal
+    signal?: AbortSignal, model?: string
   ): Promise<Partial<AIServiceCharacter>[]> {
     const instruction = `Crea exactament ${expectedCount} personatges per a un Cluedo en català.
 
@@ -164,7 +164,7 @@ Retorna JSON:
           allNamesAllowed
         }
       };
-    }, 3, signal, Math.max(env.OPENAI_MAX_TOKENS_JSON, expectedCount * 200 + 1000));
+    }, 3, signal, Math.max(env.OPENAI_MAX_TOKENS_JSON, expectedCount * 200 + 1000), model);
     return result.characters;
   }
 
@@ -252,7 +252,7 @@ Retorna { "characters": [{ "name", "secret", "secretKnowledge", "rumor", "coarta
     return basics.map(basic => ({ ...basic, ...result.characters.find(c => this.normalizeName(c.name) === this.normalizeName(basic.name || '')), name: basic.name }));
   }
 
-  public async enrichCharacterProfilesBatch(gameId: string, caseBible: Partial<FullCase>, characters: Partial<AIServiceCharacter>[], difficulty: Difficulty, chunkIndex: number = 0, signal?: AbortSignal): Promise<Partial<AIServiceCharacter>[]> {
+  public async enrichCharacterProfilesBatch(gameId: string, caseBible: Partial<FullCase>, characters: Partial<AIServiceCharacter>[], difficulty: Difficulty, chunkIndex: number = 0, signal?: AbortSignal, model?: string): Promise<Partial<AIServiceCharacter>[]> {
     const instruction = `Redacta en català la descripció (2-3 frases) i personalitat (1-2 frases) de cada personatge indicat.
 ${this.getDifficultyInstruction(difficulty)}
 VERITAT DEL CAS, FITXES I RELACIONS FIXADES: ${JSON.stringify(caseBible)}
@@ -263,7 +263,7 @@ Retorna només { "characters": [{ "name": "nom exacte", "description": "...", "p
       gameId, instruction, `characters_enrich_profiles_chunk_${chunkIndex}`, 'CHARACTERS', data => ({
         valid: exactNames(data.characters.map(c => c.name), characters.map(c => c.name || '')),
         details: { expectedCount: characters.length, returnedCount: data.characters.length }
-      }), 3, signal, Math.max(env.OPENAI_MAX_TOKENS_JSON, characters.length * 500 + 1500));
+      }), 3, signal, Math.max(env.OPENAI_MAX_TOKENS_JSON, characters.length * 500 + 1500), model);
     return characters.map(c => ({ ...c, ...result.characters.find(p => this.normalizeName(p.name) === this.normalizeName(c.name || '')), name: c.name }));
   }
 
@@ -326,7 +326,7 @@ Retorna només { "characters": [{ "name": "nom exacte", "description": "...", "p
     });
   }
 
-  public async generateNarratives(gameId: string, caseBible: Partial<FullCase>, difficulty: Difficulty, signal?: AbortSignal): Promise<{ introductionNarrative: string, solutionNarrative: string }> {
+  public async generateNarratives(gameId: string, caseBible: Partial<FullCase>, difficulty: Difficulty, signal?: AbortSignal, model?: string): Promise<{ introductionNarrative: string, solutionNarrative: string }> {
     const diffContext = this.getDifficultyInstruction(difficulty);
     const instruction = `Genera la introducció i la solució del cas en català.
 ${diffContext}
@@ -373,7 +373,7 @@ Retorna JSON:
           ...validation.details
         }
       };
-    }, 3, signal, env.OPENAI_MAX_TOKENS_NARRATIVES);
+    }, 3, signal, env.OPENAI_MAX_TOKENS_NARRATIVES, model);
 
     return result;
   }
@@ -393,7 +393,7 @@ Retorna JSON:
     return clues;
   }
 
-  public async generateClueRound(gameId: string, caseBible: FullCase, round: number, maxRounds: number, difficulty: Difficulty, signal?: AbortSignal): Promise<AIServiceClue[]> {
+  public async generateClueRound(gameId: string, caseBible: FullCase, round: number, maxRounds: number, difficulty: Difficulty, signal?: AbortSignal, model?: string): Promise<AIServiceClue[]> {
     const facts = (caseBible.facts || buildCaseFacts(caseBible, maxRounds)).filter(f => f.revealRound === round);
     const instruction = `Redacta les pistes de la ronda ${round} de ${maxRounds}, en català.
 ${this.getDifficultyInstruction(difficulty)}
@@ -409,7 +409,7 @@ Retorna { "clues": [{ "factId": "id autoritzat", "text": "..." }] }.`;
       const texts = data.clues.map(c => c.text.trim().toLowerCase());
       const valid = exactNames(data.clues.map(c => c.factId), facts.map(f => f.id)) && new Set(texts).size === texts.length;
       return { valid, details: { round, expectedFactIds: facts.map(f => f.id) } };
-    }, 3, signal, env.OPENAI_MAX_TOKENS_CLUES);
+    }, 3, signal, env.OPENAI_MAX_TOKENS_CLUES, model);
     return result.clues.map(c => {
       const fact = facts.find(f => f.id === c.factId)!;
       return { type: fact.type, isTrue: fact.isTrue, text: fact.text };
@@ -428,7 +428,7 @@ Retorna { "clues": [{ "factId": "id autoritzat", "text": "..." }] }.`;
     return caseData;
   }
 
-  public async reviewCase(gameId: string, caseData: FullCase, signal?: AbortSignal): Promise<ReturnType<typeof reviewSchema.parse>> {
+  public async reviewCase(gameId: string, caseData: FullCase, signal?: AbortSignal, model?: string): Promise<ReturnType<typeof reviewSchema.parse>> {
     const { generationFeedback: _previousFeedback, ...caseForReview } = caseData;
     return this.callOpenAIWithRetry(gameId, `Audita aquest Cluedo en català. No redactis un altre cas.
 ${JSON.stringify(caseForReview)}
@@ -436,7 +436,7 @@ Busca contradiccions involuntàries entre fitxes, secrets, relacions, testimonis
 Una declaració que menciona un sospitós o un lloc no revela la solució. A l’última ronda, les proves poden relacionar sospitosos, armes i llocs amb el crim perquè els jugadors en dedueixin la solució.
 Les mentides explícites i rumors falsos marcats no són errors si són refutables. Una simple sospita o un motiu no demostren culpabilitat.
 No acceptis pistes que inventen fets incompatibles amb les coartades. La solució ha de respectar culpable, arma, lloc, horari i motiu fixats.
-Retorna { "issues": [{ "area": "plan|clues|narratives", "reason": "error concret i correcció necessària" }] }. Si tot encaixa, issues=[].`, 'case_review', 'RECOVERY', () => ({ valid: true }), 2, signal, env.OPENAI_MAX_TOKENS_REVIEW);
+Retorna { "issues": [{ "area": "plan|clues|narratives", "reason": "error concret i correcció necessària" }] }. Si tot encaixa, issues=[].`, 'case_review', 'RECOVERY', () => ({ valid: true }), 2, signal, env.OPENAI_MAX_TOKENS_REVIEW, model);
   }
 
   private async callOpenAIWithRetry<T>(
@@ -447,7 +447,8 @@ Retorna { "issues": [{ "area": "plan|clues|narratives", "reason": "error concret
     validator: (data: T) => { valid: boolean, hardValidationPassed?: boolean, softFieldsMissingCount?: number, details?: any },
     maxRetries: number = 3,
     signal?: AbortSignal,
-    maxTokens = env.OPENAI_MAX_TOKENS_JSON
+    maxTokens = env.OPENAI_MAX_TOKENS_JSON,
+    model = env.OPENAI_MODEL
   ): Promise<T> {
     let attempts = 0;
     let feedback = '';
@@ -456,7 +457,6 @@ Retorna { "issues": [{ "area": "plan|clues|narratives", "reason": "error concret
     while (attempts < maxRetries) {
       attempts++;
       const startedAt = Date.now();
-      const model = env.OPENAI_MODEL;
       let usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number } | undefined;
 
       if (signal?.aborted) {
@@ -473,7 +473,7 @@ Retorna { "issues": [{ "area": "plan|clues|narratives", "reason": "error concret
         console.log(`[OPENAI] Step: ${stepName} (Attempt ${attempts}/${maxRetries})`);
         const completion = await requestCompletion(
           SYSTEM_PROMPT + `\nContext del poble: ${VILLAGE_CONTEXT}\nRegles: ${GAME_INSTRUCTIONS}`,
-          instruction + feedback, outputBudget, signal, schema
+          instruction + feedback, outputBudget, signal, schema, false, model
         );
 
         const endedAt = Date.now();

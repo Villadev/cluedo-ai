@@ -149,6 +149,18 @@
                 (ngModelChange)="onDifficultyChange($event)" [disabled]="loading()"
                 aria-labelledby="difficultyLabel"></p-selectButton>
             </div>
+            <div class="field-group model-field">
+              <label for="generation-model">Model de generació</label>
+              <select id="generation-model" class="p-inputtext p-component" [ngModel]="generationModel()"
+                (ngModelChange)="onGenerationModelChange($event)" [disabled]="loading()">
+                @if (!selectedGenerationModel()) {
+                  <option [value]="generationModel()">{{ generationModel() }} (configurat al servidor)</option>
+                }
+                @for (option of generationModelOptions; track option.value) {
+                  <option [value]="option.value">{{ option.label }}</option>
+                }
+              </select>
+            </div>
           </div>
         </section>
       }

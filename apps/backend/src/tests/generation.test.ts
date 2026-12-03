@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import { test, mock } from 'node:test';
 import { z } from 'zod';
+import { GameEngine } from '../engine/game-engine.js';
 import { openaiClient } from '../config/openai.js';
 import { env } from '../config/env.js';
 import { requestCompletion } from '../ai/openai-gateway.js';
 import { AIService } from '../services/AIService.js';
 import { CaseOrchestratorService } from '../services/case-orchestrator.service.js';
 import { createCaseSeed } from '../game/case-seed.js';
-import { exactNames, validatePlan } from '../game/case-validation.js';
+import { buildCanonicalTimeline, exactNames, validatePlan } from '../game/case-validation.js';
 import { telemetryService } from '../services/telemetry.service.js';
-import type { FullCase } from '../types/game.types.js';
+import type { AIServiceCharacter, CaseFact, FullCase } from '../types/game.types.js';
 
 import { gameFor, memoryStore } from './fixtures/generation-game.js';
 const jsonLine = (text: string, prefix: string) => JSON.parse(text.split(prefix)[1]!.split('\n')[0]!);
@@ -26,10 +27,6 @@ function fixture(names: string[], options: { failRound?: number; reviewFailures?
       kind = 'victim'; result = { name: 'Aina Rovira' };
     } else if (prompt.startsWith('Crea exactament')) {
       kind = 'basic'; result = { characters: names.map(name => ({ name, profession: `Ofici de ${name}`, possibleMotive: `Un deute de ${name} amb la víctima.` })) };
-    } else if (prompt.startsWith('Crea una matriu')) {
-      kind = 'relations'; result = { relations: names.map((a, i) => ({ a, b: names[(i + 1) % names.length], type: 'debt', strength: 'medium', note: 'Comparteixen un negoci amb deutes.' })) };
-    } else if (prompt.startsWith('Planifica TOTS')) {
-      kind = 'plan'; result = { characters: names.map((name, i) => ({ name, secret: `${name} amaga un deute.`, secretKnowledge: `${names[(i + 1) % names.length]} té un deute pendent.`, rumor: `Se sospita que ${name} volia cobrar.`, coartada: { location: 'A casa', timeStart: '20:00', timeEnd: '22:00', witness: 'Ningú', credibility: 'baixa' } })) };
     } else if (prompt.startsWith('Redacta en català')) {
       kind = 'profile';
       const selected = jsonLine(prompt, 'FITXES A REDACTAR: ') as { name: string }[];
@@ -63,17 +60,65 @@ for (const count of [3, 8, 12, 15]) test(`full generation assigns ${count} compl
     assert.equal(final.characters.length, count);
     assert.equal(final.characters.filter(c => c.isAssassin).length, 1);
     assert.ok(final.players.every(p => p.characterId));
-    assert.ok(final.characters.every(c => c.profession.startsWith('Ofici') && c.possibleMotive.includes('deute') && c.secret && c.secretKnowledge));
-    assert.equal(final.clues.length, 9);
+    const profileCalls = f.calls.filter(call => call.messages[1]!.content.startsWith('Redacta en català'));
+    assert.equal(profileCalls.length, Math.ceil(count / env.GENERATION_CHARACTER_BATCH_SIZE));
+    const plannedCharacters = profileCalls.flatMap(call =>
+      jsonLine(call.messages[1]!.content, 'FITXES A REDACTAR: ') as AIServiceCharacter[]
+    );
+    assert.deepEqual(plannedCharacters.map(character => character.name), game.players.map(player => player.nickname));
+    for (const planned of plannedCharacters) {
+      const character = final.characters.find(entry => entry.name === planned.name)!;
+      assert.equal(character.profession, `Ofici de ${planned.name}`);
+      assert.equal(character.description, `Una persona del poble: ${planned.name}.`);
+      assert.equal(character.personality, 'Observadora i reservada.');
+      assert.equal(character.possibleMotive, planned.possibleMotive);
+      assert.equal(character.secret, planned.secret);
+      assert.equal(character.secretKnowledge, planned.secretKnowledge);
+      assert.deepEqual(character.coartada, planned.coartada);
+    }
     assert.equal(final.generationCheckpoint, undefined);
     assert.ok(f.calls.every(c => c.model === 'gpt-6-luna' && c.max_completion_tokens && !('max_tokens' in c) && !('temperature' in c) && !('frequency_penalty' in c)));
     assert.ok(f.calls.every(c => c.response_format?.type === 'json_schema' && c.response_format.json_schema?.strict));
-    const plan = f.calls.find(c => c.messages[1]!.content.startsWith('Planifica'))!;
-    assert.ok(plan.max_completion_tokens! >= count * 650 + 2000);
-    const cluePrompt = f.calls.find(c => c.messages[1]!.content.includes('ronda 2 de'))!.messages[1]!.content;
+    const clueCalls = f.calls.filter(call => call.messages[1]!.content.startsWith('Redacta les pistes'));
+    assert.equal(clueCalls.length, 3);
+    const authorisedFacts = clueCalls.flatMap(call =>
+      jsonLine(call.messages[1]!.content, 'FETS AUTORITZATS D’AQUESTA RONDA: ') as CaseFact[]
+    );
+    assert.deepEqual(
+      final.clues.map(clue => ({ round: clue.roundNumber, text: clue.text })),
+      authorisedFacts.map(fact => ({ round: fact.revealRound, text: fact.text }))
+    );
+    for (const id of ['weapon', 'scene', 'trace']) {
+      assert.equal(authorisedFacts.find(fact => fact.id === id)?.revealRound, 3);
+    }
+    const cluePrompt = clueCalls[1]!.messages[1]!.content;
     assert.ok(cluePrompt.includes('secretKnowledge') && cluePrompt.includes('coartada') && cluePrompt.includes('round1'));
     assert.equal(telemetryService.getForGame(game.id).summary.totalAttempts, f.calls.length);
   } finally { f.restore(); }
+});
+
+test('a lobby model change invalidates checkpoints and uses the selected model for the entire case', async () => {
+  const game = gameFor(3), store = memoryStore(game), ai = new AIService();
+  const f = fixture(game.players.map(player => player.nickname), { failRound: 2 });
+  await new CaseOrchestratorService(ai, store).generateCase(game.id, 'hard', 3);
+  f.restore();
+  assert.ok(store.getById(game.id)?.generationCheckpoint);
+  assert.ok(f.calls.every(call => call.model === 'gpt-6-luna'));
+
+  const engine = new GameEngine(store, ai);
+  engine.updateLobbySettings(game.id, { generationModel: 'gpt-6.2-sol' });
+  assert.equal(engine.getPublicState(game.id).generationModel, 'gpt-6.2-sol');
+  store.save({ ...store.getById(game.id)!, state: 'GENERATING' });
+
+  const retry = fixture(game.players.map(player => player.nickname));
+  try {
+    await engine.getOrchestrator().generateCase(game.id, 'hard', 3);
+    assert.equal(store.getById(game.id)?.state, 'PLAYER_INFO');
+    assert.ok(retry.kinds.includes('basic'));
+    assert.ok(retry.kinds.includes('review'));
+    assert.ok(retry.calls.every(call => call.model === 'gpt-6.2-sol' && call.reasoning_effort === 'low'));
+    assert.equal(env.OPENAI_MODEL, 'gpt-6-luna');
+  } finally { retry.restore(); }
 });
 
 test('missing profile is rejected and retried, never replaced with a generic character', async () => {
@@ -93,7 +138,8 @@ test('failed round resumes from persistent checkpoints on a new orchestrator', a
   f.restore();
   const failed = store.getById(game.id)!;
   assert.equal(failed.state, 'LOBBY');
-  assert.ok(failed.generationCheckpoint?.steps.clues_round_1);
+  assert.ok(failed.generationCheckpoint?.steps.clues_round_v2_1);
+  assert.equal(failed.generationCheckpoint?.steps.clues_round_v2_2, undefined);
   const seed = structuredClone(failed.solution);
   assert.equal(seed?.victimName, 'Aina Rovira');
   failed.state = 'GENERATING'; store.save(failed);
@@ -111,9 +157,12 @@ test('semantic audit regenerates only clues once and forwards repair feedback', 
   try {
     await new CaseOrchestratorService(new AIService(), store).generateCase(game.id, 'hard', 3);
     assert.equal(store.getById(game.id)!.state, 'PLAYER_INFO');
-    assert.equal(f.kinds.filter(k => k === 'plan').length, 1);
-    assert.equal(f.kinds.filter(k => k === 'round1').length, 2);
-    assert.ok(f.calls.some(c => c.messages[1]!.content.includes('generationFeedback')));
+    assert.deepEqual(f.kinds, ['victim', 'basic', 'profile', 'profile', 'narratives',
+      'round1', 'round2', 'round3', 'review', 'round1', 'round2', 'round3', 'review']);
+    const repairedPrompt = f.calls.filter(call => call.messages[1]!.content.startsWith('Redacta les pistes de la ronda 1')).at(-1);
+    assert.ok(repairedPrompt);
+    const caseData = jsonLine(repairedPrompt.messages[1]!.content, 'CAS CANÒNIC I PISTES DE RONDES ANTERIORS: ');
+    assert.equal(caseData.generationFeedback, 'Cal aclarir la connexió de les pistes amb la solució.');
   } finally { f.restore(); }
 });
 
@@ -123,8 +172,9 @@ test('repeated audit failure never publishes an incoherent case', async () => {
     await new CaseOrchestratorService(new AIService(), store).generateCase(game.id, 'hard', 3);
     const final = store.getById(game.id)!;
     assert.equal(final.state, 'LOBBY'); assert.equal(final.generationPhase, 'FAILED');
-    assert.equal(f.kinds.filter(k => k === 'review').length, 2);
-    assert.equal(final.generationCheckpoint?.steps.case_review, undefined);
+    assert.equal(f.kinds.filter(k => k === 'review').length, 3);
+    assert.equal(final.generationCheckpoint?.steps.case_review_v2, undefined);
+    assert.deepEqual(final.clues, []);
   } finally { f.restore(); }
 });
 
@@ -176,16 +226,33 @@ test('new case seeds vary every core fact across three recent cases', () => {
   }
 });
 
-test('plan rejects incompatible witnesses, impossible times and a confirmed killer alibi', () => {
-  const seed: Partial<FullCase> = { assassin: 'Joan', location: 'Font', crimeWindow: { start: '21:00', end: '21:30' } };
-  const characters = ['Joan', 'Maria', 'Pere'].map((name, i, names) => ({ name, secret: 'Deute', secretKnowledge: `${names[(i + 1) % 3]} té un deute`, rumor: 'Sospita', coartada: { location: 'Bar', timeStart: '20:00', timeEnd: '22:00', witness: 'Ningú', credibility: 'baixa' as const } }));
-  assert.deepEqual(validatePlan(characters, seed, characters.map(c => c.name)), []);
-  characters[0]!.coartada.witness = 'Inventat';
-  assert.ok(validatePlan(characters, seed, characters.map(c => c.name)).length);
-  characters[0]!.coartada.timeStart = '25:00';
-  assert.ok(validatePlan(characters, seed, characters.map(c => c.name)).some(i => i.includes('Horari')));
-  const impossible = [{ ...characters[0]!, coartada: { ...characters[0]!.coartada, timeStart: '20:00', witness: 'Maria', credibility: 'alta' as const } }, ...characters.slice(1)];
-  assert.ok(validatePlan(impossible, seed, characters.map(c => c.name)).some(i => i.includes('culpable')));
+test('plan validates witnesses and times while keeping disputed alibis unverified', () => {
+  const seed = { assassin: 'Joan', location: 'Font', crimeWindow: { start: '21:00', end: '21:30' } };
+  const names = ['Joan', 'Maria', 'Pere'];
+  const characters = names.map((name, i) => ({
+    name, secret: 'Deute', secretKnowledge: `${names[(i + 1) % names.length]} té un deute`, rumor: 'Sospita',
+    coartada: { location: 'Bar', timeStart: '20:00', timeEnd: '22:00', witness: 'Ningú', credibility: 'baixa' as const }
+  }));
+  assert.deepEqual(validatePlan(characters, seed, names), []);
+
+  const withAlibi = (overrides: Partial<AIServiceCharacter['coartada']>) => characters.map(character =>
+    character.name === seed.assassin ? { ...character, coartada: { ...character.coartada, ...overrides } } : character
+  );
+  for (const witness of ['Inventat', 'Joan']) {
+    assert.ok(validatePlan(withAlibi({ witness }), seed, names).some(issue => issue.includes('Testimoni')));
+  }
+  assert.ok(validatePlan(withAlibi({ timeStart: '25:00' }), seed, names).some(issue => issue.includes('Horari')));
+
+  const disputed = withAlibi({ witness: 'Maria', credibility: 'alta' });
+  assert.deepEqual(validatePlan(disputed, seed, names), []);
+  const timeline = buildCanonicalTimeline({ ...seed, characters: new AIService().normalizeCharacters(disputed, seed) });
+  assert.deepEqual(timeline.presences, [{ characterName: 'Joan', location: 'Font', timeStart: '21:00', timeEnd: '21:30', source: 'crime' }]);
+  assert.deepEqual(timeline.statements.map(({ characterName, verified, conflictsWithTruth }) =>
+    ({ characterName, verified, conflictsWithTruth })), [
+    { characterName: 'Joan', verified: false, conflictsWithTruth: true },
+    { characterName: 'Maria', verified: false, conflictsWithTruth: false },
+    { characterName: 'Pere', verified: false, conflictsWithTruth: false }
+  ]);
 });
 
 test('legacy model transport retains sampling parameters without reasoning fields', async () => {

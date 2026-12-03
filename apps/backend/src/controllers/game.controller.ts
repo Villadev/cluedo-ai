@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { gameEngine } from '../models/dependencies.js';
 import { emitPlayerJoined, emitGameStateUpdate, sendNarratorMessage } from '../websocket/socket.js';
 import { successResponse } from '../utils/api-response.js';
-import { Player } from '../types/game.types.js';
+import { GENERATION_MODELS, Player } from '../types/game.types.js';
 import { z } from 'zod';
 
 const paramsSchema = z.object({ id: z.string().uuid() });
@@ -16,14 +16,18 @@ const accusationSchema = z.object({
 const roundParamsSchema = z.object({ id: z.string().uuid(), roundNumber: z.coerce.number().int().min(1) });
 const playerSecretParamsSchema = z.object({ id: z.string().uuid(), playerId: z.string().uuid() });
 const logEventSchema = z.object({ type: z.string().min(1), description: z.string() });
-const createSchema = z.object({ maxRounds: z.number().int().min(1).optional(), difficulty: z.enum(['easy', 'medium', 'hard', 'extreme']).optional(), name: z.string().trim().min(1).max(80).optional() });
-const userParamsSchema = z.object({ id: z.string().uuid(), userId: z.string().uuid() });
-const updateSettingsSchema = z.object({
+const lobbySettingsSchema = z.object({
   maxRounds: z.number().int().min(1).optional(),
-  difficulty: z.enum(['easy', 'medium', 'hard', 'extreme']).optional()
-}).refine(data => data.maxRounds !== undefined || data.difficulty !== undefined, {
-  message: 'Almenys un camp (maxRounds o difficulty) ha de ser present'
+  difficulty: z.enum(['easy', 'medium', 'hard', 'extreme']).optional(),
+  generationModel: z.enum(GENERATION_MODELS).optional()
 });
+const createSchema = lobbySettingsSchema.extend({ name: z.string().trim().min(1).max(80).optional() });
+const clueParamsSchema = paramsSchema.extend({ clueId: z.string().min(1) });
+const userParamsSchema = z.object({ id: z.string().uuid(), userId: z.string().uuid() });
+const updateSettingsSchema = lobbySettingsSchema.refine(
+  data => data.maxRounds !== undefined || data.difficulty !== undefined || data.generationModel !== undefined,
+  { message: 'Cal indicar les rondes, la dificultat o el model de generació.' }
+);
 
 export class GameController {
   public async resolveSession(req: Request, res: Response): Promise<void> {
@@ -45,8 +49,8 @@ export class GameController {
   }
 
   public async createGame(req: Request, res: Response): Promise<void> {
-    const { maxRounds, name, difficulty } = createSchema.parse(req.body || {});
-    const game = gameEngine.createGame(maxRounds, name, difficulty);
+    const { maxRounds, name, difficulty, generationModel } = createSchema.parse(req.body || {});
+    const game = gameEngine.createGame(maxRounds, name, difficulty, generationModel);
     res.status(200).json(successResponse(gameEngine.getPublicState(game.id)));
   }
 
@@ -179,6 +183,12 @@ export class GameController {
   public async getIntro(req: Request, res: Response): Promise<void> {
     const gameId = this.getGameId(req);
     res.status(200).json(successResponse({ intro: gameEngine.getIntro(gameId) }));
+  }
+
+  public async publishClue(req: Request, res: Response): Promise<void> {
+    const { id, clueId } = clueParamsSchema.parse(req.params);
+    gameEngine.publishClue(id, clueId);
+    res.status(200).json(successResponse({ message: 'Pista publicada.' }));
   }
 
   public async getCluesByRound(req: Request, res: Response): Promise<void> {
