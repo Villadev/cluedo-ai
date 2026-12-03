@@ -4,7 +4,6 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { finalize } from 'rxjs';
 import { ButtonModule } from 'primeng/button';
-import { CardModule } from 'primeng/card';
 import { CheckboxModule } from 'primeng/checkbox';
 import { InputTextModule } from 'primeng/inputtext';
 import { GameService } from '../../services/game.service';
@@ -12,8 +11,7 @@ import { SessionService } from '../../services/session.service';
 
 @Component({
   selector: 'app-join-game-page',
-  standalone: true,
-  imports: [ReactiveFormsModule, CardModule, InputTextModule, CheckboxModule, ButtonModule],
+  imports: [ReactiveFormsModule, InputTextModule, CheckboxModule, ButtonModule],
   templateUrl: './join-game-page.component.html',
   styleUrl: './join-game-page.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush

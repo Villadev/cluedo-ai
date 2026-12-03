@@ -30,8 +30,8 @@ export class DebugPageComponent implements OnInit {
         {
           label: 'Durada (ms)',
           data: events.map(e => e.durationMs),
-          backgroundColor: '#3B82F6',
-          borderColor: '#2563EB',
+          backgroundColor: '#f97316',
+          borderColor: '#ffb690',
           fill: false
         }
       ]
@@ -85,7 +85,7 @@ export class DebugPageComponent implements OnInit {
 
   protected chartOptions = {
     plugins: {
-      legend: { position: 'bottom' }
+      legend: { position: 'bottom', labels: { color: '#dee2f0' } }
     },
     maintainAspectRatio: false,
     aspectRatio: 2

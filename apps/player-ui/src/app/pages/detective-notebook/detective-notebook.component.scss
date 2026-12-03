@@ -1,7 +1,37 @@
-:host {
-  display: block;
+:host { display: block; }
+
+.notebook { padding: clamp(.5rem, 2vw, 1.5rem); }
+.notebook h1 { margin: 0; }
+.notebook-help { color: var(--text-color-secondary); margin: .5rem 0 1.25rem; }
+
+.notebook-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 1rem;
+  align-items: start;
 }
 
-tr:hover {
-  background-color: var(--surface-hover);
+.notebook-section { padding: 1rem; }
+.notebook-section h2 { margin: 0 0 .75rem; font-size: 1.125rem; }
+.notebook-section h2 i { color: var(--brand-accent-text); margin-right: .25rem; }
+.notebook-section ul { display: grid; gap: .45rem; list-style: none; padding: 0; margin: 0; }
+
+.notebook-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .55rem;
+  text-align: left;
+  width: 100%;
+  min-height: 44px;
+  padding: .5rem .65rem;
+  border: 1px solid var(--surface-border);
+  border-radius: .65rem;
+  background: var(--surface-overlay);
+  color: var(--text-color);
+  cursor: pointer;
 }
+
+.notebook-entry:hover { background: var(--surface-hover); }
+.notebook-entry > span { min-width: 0; overflow-wrap: anywhere; }
+.notebook-empty { color: var(--text-color-secondary); }

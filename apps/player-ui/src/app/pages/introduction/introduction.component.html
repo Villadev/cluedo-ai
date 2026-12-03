@@ -1,5 +1,6 @@
 <div class="flex flex-column align-items-center p-2 sm:p-4">
-    <p-card header="Introducció del cas" [style]="{ width: '100%', maxWidth: '600px' }">
+    <h1 class="text-3xl font-bold mt-0 mb-4"><i class="pi pi-map page-title-icon" aria-hidden="true"></i> Introducció del cas</h1>
+    <p-card [style]="{ width: '100%', maxWidth: '600px' }">
         @if (loading()) {
             <div class="flex justify-content-center p-5">
                 <p-progressSpinner ariaLabel="Carregant..."></p-progressSpinner>

@@ -1,6 +1,6 @@
 <div class="p-2 sm:p-4">
   <div class="flex justify-content-between align-items-center mb-4">
-    <h1>Depuració de la Partida</h1>
+    <h1><i class="pi pi-cog page-title-icon" aria-hidden="true"></i> Depuració de la Partida</h1>
     <p-button label="Actualitzar Estat" icon="pi pi-refresh" (onClick)="loadDebugData()"></p-button>
   </div>
 
@@ -52,12 +52,12 @@
             </p-card>
           </div>
           <div class="col-12 md:col-4 lg:col-2">
-            <p-card header="p95 Duration" class="text-center">
+            <p-card header="Durada p95" class="text-center">
               <div class="text-3xl font-bold text-purple-600">{{ data.generationTelemetry.summary.p95DurationMs | number:'1.0-0' }}ms</div>
             </p-card>
           </div>
           <div class="col-12 md:col-4 lg:col-2">
-            <p-card header="Errors / Timeouts" class="text-center">
+            <p-card header="Errors / temps excedit" class="text-center">
               <div class="text-3xl font-bold text-red-600">
                 {{ data.generationTelemetry.summary.totalErrors + data.generationTelemetry.summary.totalTimeouts }}
               </div>

@@ -10,7 +10,7 @@
   position: relative;
 
   &.chat-clue, &.chat-response, &.chat-narrator {
-    border-left: 4px solid #3b82f6;
+    border-left: 4px solid var(--primary-color);
     background-color: var(--surface-overlay);
   }
 

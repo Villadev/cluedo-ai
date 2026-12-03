@@ -2,12 +2,11 @@ import { Component, EventEmitter, Input, Output, inject, input } from '@angular/
 import { ButtonModule } from 'primeng/button';
 import { GameStatusIndicatorComponent } from '../components/game-status-indicator/game-status-indicator.component';
 import { SessionService } from '../services/session.service';
-import { CommonModule } from '@angular/common';
+import { CommonModule, NgOptimizedImage } from '@angular/common';
 
 @Component({
   selector: 'ui-topbar',
-  standalone: true,
-  imports: [CommonModule, ButtonModule, GameStatusIndicatorComponent],
+  imports: [CommonModule, NgOptimizedImage, ButtonModule, GameStatusIndicatorComponent],
   templateUrl: './topbar.component.html',
   styleUrl: './topbar.component.scss'
 })

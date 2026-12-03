@@ -1,8 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { CardModule } from 'primeng/card';
-import { ButtonModule } from 'primeng/button';
-import { TableModule } from 'primeng/table';
+import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import { TagModule } from 'primeng/tag';
 import { forkJoin } from 'rxjs';
 import { GameService } from '../../services/game.service';
@@ -18,8 +14,7 @@ interface NotebookData {
 
 @Component({
   selector: 'app-detective-notebook',
-  standalone: true,
-  imports: [CommonModule, CardModule, ButtonModule, TableModule, TagModule],
+  imports: [TagModule],
   templateUrl: './detective-notebook.component.html',
   styleUrl: './detective-notebook.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -32,6 +27,12 @@ export class DetectiveNotebookComponent implements OnInit {
   protected readonly suspects = signal<string[]>([]);
   protected readonly weapons = signal<string[]>([]);
   protected readonly locations = signal<string[]>([]);
+
+  protected readonly sections = computed(() => [
+    { key: 'suspects', title: 'Sospitosos', icon: 'pi-users', items: this.suspects() },
+    { key: 'weapons', title: 'Armes', icon: 'pi-hammer', items: this.weapons() },
+    { key: 'locations', title: 'Llocs', icon: 'pi-map-marker', items: this.locations() }
+  ] as const);
 
   protected readonly notes = signal<NotebookData>({
     suspects: {},

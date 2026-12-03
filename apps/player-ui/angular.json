@@ -21,6 +21,11 @@
               {
                 "glob": "**/*",
                 "input": "public"
+              },
+              {
+                "glob": "**/*",
+                "input": "../shared-ui/brand",
+                "output": "/assets/rural-mind"
               }
             ],
             "styles": [
@@ -28,6 +33,7 @@
               "../../node_modules/primeng/resources/primeng.min.css",
               "../../node_modules/primeicons/primeicons.css",
               "../../node_modules/primeflex/primeflex.css",
+              "../shared-ui/theme.scss",
               "src/styles.scss"
             ],
             "main": "src/main.ts"

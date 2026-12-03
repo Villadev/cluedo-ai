@@ -1,15 +1,18 @@
 <header class="layout-topbar surface-card border-bottom-1 surface-border">
   <button
     pButton
-    pRipple
     type="button"
     icon="pi pi-bars"
     class="menu-toggle p-button-text p-button-rounded"
     aria-label="Obre o tanca el menú"
+    [attr.aria-expanded]="menuExpanded()"
     (click)="onMenuToggle()"
   ></button>
 
-  <img src="/assets/ruralmind-logo.png" class="app-logo" alt="Rural Mind" />
+  <div class="topbar-brand">
+    <img ngSrc="/assets/rural-mind/rural-mind.webp" width="348" height="384" class="app-logo" alt="" priority />
+    <span>{{ appTitle }}</span>
+  </div>
 
   <div class="layout-topbar-actions flex align-items-center gap-3">
     @if (gameId()) {
