@@ -1,5 +1,5 @@
 <div class="layout-wrapper surface-ground min-h-screen">
-  <ui-topbar [appTitle]="appTitle" (menuToggle)="toggleMenu()"></ui-topbar>
+  <ui-topbar [appTitle]="appTitle" [menuExpanded]="menuService.mobileMenuVisible()" (menuToggle)="toggleMenu()"></ui-topbar>
 
   <div class="layout-main-container">
     @if (isDesktop) {

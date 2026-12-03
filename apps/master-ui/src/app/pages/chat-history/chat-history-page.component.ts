@@ -19,14 +19,14 @@ interface TrackingSnapshot {
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [RouterLink, ChatViewComponent],
   template: `
-    <main class="history-page">
+    <div class="history-page">
       <header>
         <h1>Seguiment de partida</h1>
         <a routerLink="/control-center">Tornar al centre de control</a>
       </header>
       @if (gameId(); as id) {
         @if (snapshot(); as game) {
-          <section class="panel round" aria-labelledby="round-title">
+          <section class="surface-panel panel round" aria-labelledby="round-title">
             <h2 id="round-title">Ronda {{ game.roundNumber }} de {{ game.game.maxRounds }}</h2>
             @if (game.state === 'PLAYING') {
               <details>
@@ -53,7 +53,7 @@ interface TrackingSnapshot {
         </nav>
         <div class="columns" [class.show-clues]="view() === 'clues'">
           <div class="chat"><app-chat-view [gameId]="id" /></div>
-          <section class="panel clues" aria-labelledby="clues-title" tabindex="0">
+          <section class="surface-panel panel clues" aria-labelledby="clues-title" tabindex="0">
             <h2 id="clues-title">Pistes</h2>
             @for (group of clueGroups(); track group.round) {
               <h3>Ronda {{ group.round }}</h3>
@@ -73,18 +73,22 @@ interface TrackingSnapshot {
       } @else {
         <p>No hi ha cap partida activa.</p>
       }
-    </main>
+    </div>
   `,
   styles: [`
     .history-page { max-width: 1250px; margin: auto; padding: clamp(1rem, 3vw, 2.5rem); }
-    header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; }
+    header { margin-bottom: 1rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; }
+    h1 { margin: 0; }
     h2 { margin-top: 0; font-size: 1.15rem; }
-    .panel { min-width: 0; background: var(--surface-card); border: 1px solid var(--surface-border); border-radius: 16px; padding: 1rem; }
-    .round { margin-bottom: 1rem; }
+    .panel { min-width: 0; padding: 1rem; }
+    .round { margin-bottom: 1rem; border-top: 2px solid var(--primary-color); }
     summary { cursor: pointer; margin-bottom: .75rem; }
     .columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
     .clues { max-height: 80vh; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
-    .clues li + li { margin-top: .75rem; }
+    .clues ol { list-style: none; padding: 0; }
+    .clues li { padding: .7rem; border: 1px solid var(--surface-border); border-radius: .65rem; background: var(--surface-overlay); }
+    .clues li + li { margin-top: .55rem; }
+    .clues strong { color: var(--brand-accent-text); font-family: var(--brand-mono); font-size: .8rem; }
     .clues p { margin: .25rem 0; }
     button { border: 1px solid var(--surface-border); border-radius: .6rem; padding: .65rem 1rem; background: var(--surface-hover); color: var(--master-blue); cursor: pointer; }
     button[aria-pressed='true'] { background: var(--primary-color); color: var(--primary-color-text); }

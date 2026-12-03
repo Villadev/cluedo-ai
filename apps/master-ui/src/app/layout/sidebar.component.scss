@@ -29,6 +29,7 @@
 }
 
 .layout-menu-link-active {
-  background: var(--surface-hover);
-  color: var(--primary-color);
+  background: var(--brand-accent-surface);
+  color: var(--brand-accent-text);
+  box-shadow: inset 3px 0 var(--primary-color);
 }

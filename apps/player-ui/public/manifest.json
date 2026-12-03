@@ -1,14 +1,20 @@
 {
-  "name": "RuralMind Player",
-  "short_name": "RuralMind",
-  "theme_color": "#000000",
-  "background_color": "#000000",
+  "name": "Rural Mind · Participant",
+  "short_name": "Rural Mind",
+  "theme_color": "#0f131d",
+  "background_color": "#0f131d",
   "display": "standalone",
   "icons": [
     {
-      "src": "/assets/ruralmind-logo.png",
+      "src": "/assets/rural-mind/rural-mind-icon.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/assets/rural-mind/rural-mind-icon-512.png",
       "sizes": "512x512",
       "type": "image/png"
     }
-  ]
+  ],
+  "lang": "ca"
 }

@@ -3,21 +3,28 @@
   display: flex;
   justify-content: space-between;
   gap: 1rem;
-  height: 4rem;
+  height: var(--brand-header-height);
   left: 0;
   padding: 0 1rem;
   position: sticky;
   top: 0;
   width: 100%;
   z-index: 1100;
+  box-shadow: 0 4px 16px #080a1066;
+}
+
+.topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  font-size: 1.15rem;
+  font-weight: 700;
 }
 
 .app-logo {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  height: 3.75rem;
+  height: 3.25rem;
+  width: auto;
+  filter: drop-shadow(0 3px 8px #f9731640);
   pointer-events: none;
   user-select: none;
 }
@@ -25,9 +32,28 @@
 .layout-topbar-actions {
   display: flex;
   justify-content: flex-end;
-  min-width: 2.5rem;
+  min-width: 0;
+  margin-inline-start: auto;
 }
 
 @media (min-width: 992px) {
   .menu-toggle { display: none; }
+}
+
+@media (max-width: 991px) {
+  .topbar-brand {
+    position: absolute;
+    top: .45rem;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  .topbar-brand span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
