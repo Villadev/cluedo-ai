@@ -76,7 +76,7 @@ interface TrackingSnapshot {
                     [attr.aria-expanded]="isClueRoundOpen(group.round)"
                     [attr.aria-controls]="'clue-round-' + group.round" (click)="toggleClueRound(group.round)">
                     <span>Ronda {{ group.round }} @if (group.round === snapshot()?.roundNumber) { · Actual }</span>
-                    <span class="clue-help">{{ group.pending }} pendents · {{ group.entries.length - group.pending }} enviades</span>
+                    <span class="clue-help">Pendents: {{ group.pending }} · Enviades: {{ group.entries.length - group.pending }}</span>
                   </button>
                 </h3>
                 <div [id]="'clue-round-' + group.round" [hidden]="!isClueRoundOpen(group.round)">
