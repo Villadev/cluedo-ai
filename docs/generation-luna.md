@@ -1,53 +1,55 @@
-# Generació coherent amb Luna
+# Generació de casos amb IA
 
-El backend utilitza `gpt-6-luna` per defecte. Una variable `OPENAI_MODEL` del servidor té prioritat: cal actualitzar-la explícitament abans del desplegament. La subscripció de ChatGPT no configura el model ni les credencials del backend.
+## Models i configuració
 
-## Flux
+Els models seleccionables al lobby són `gpt-6-luna` i `gpt-6.2-sol` (`GENERATION_MODELS`). L'orquestrador resol el model de generació amb `game.generationModel ?? env.OPENAI_MODEL`; el valor predeterminat del servidor és `gpt-6-luna`. El narrador interactiu utilitza `env.OPENAI_MODEL`, que pot ser diferent del model seleccionat per al cas. La subscripció de ChatGPT no configura ni les credencials ni els models del backend.
 
-1. El backend fixa culpable, víctima externa, arma, lloc i finestra del crim.
-2. La IA prepara totes les professions i motius, i una xarxa de relacions que cobreix tots els participants.
-3. Una única planificació global fixa secrets, rumors, coneixement privat i coartades. Es validen identitats, horaris i compatibilitat dels testimonis.
-4. Les fitxes es redacten en lots de quatre amb dos lots concurrents. Només es generen descripció i personalitat; els fets fixats es conserven.
-5. Es generen introducció i solució, i després pistes per ronda, amb el pla complet i les pistes anteriors com a context. El backend selecciona els fets i quan es revelen (declaracions, motius, arma, escena i traça final); el model només en redacta el text i ha de retornar tots els identificadors autoritzats.
-6. Una auditoria semàntica amb Luna comprova contradiccions, filtracions i deduïbilitat. Si hi ha errors, es regeneren les fases afectades una vegada; si persisteixen, la partida no s'obre als jugadors.
+## Flux actual
 
-Totes les respostes de generació utilitzen esquemes JSON estrictes. Les comprovacions del backend continuen sent necessàries: un esquema correcte no demostra coherència narrativa i l'auditoria d'un model tampoc és una garantia absoluta.
+1. El backend selecciona culpable, arma, lloc i finestra del crim amb `createCaseSeed`, evitant repeticions dels casos recents quan hi ha opcions disponibles. La IA genera un nom català per a una víctima externa, evitant els participants i les víctimes recents.
+2. La IA genera les fitxes bàsiques. L'orquestrador inicialitza una matriu de relacions buida i aplica `buildSimpleCasePlan` per fixar de manera determinista motius, secrets i coartades. Els mètodes antics de matriu de relacions i planificació global existeixen al servei, però no formen part del flux actiu.
+3. Les fitxes s'enriqueixen en lots (quatre personatges i dos lots concurrents per defecte); la IA redacta descripció i personalitat preservant els fets fixats. Es normalitzen les fitxes i es construeixen la cronologia canònica i els fets del cas.
+4. Es generen introducció i solució. Les pistes es generen per ronda amb els fets autoritzats pel backend i el context del cas. Cada pista ha d'identificar el fet autoritzat corresponent.
+5. Una auditoria semàntica revisa contradiccions, filtracions i deduïbilitat. Es poden invalidar i regenerar les fases afectades fins a dues vegades, dins del pressupost temporal global. Si no es supera la revisió, la partida no passa a `PLAYER_INFO`.
 
-## Recuperació
+Les respostes estructurades utilitzen contractes estrictes. Un JSON vàlid no garanteix coherència narrativa; la validació determinista i la revisió semàntica són complementàries.
 
-Els passos completats es desen al JSON privat de la partida, inclosa cada ronda i cada lot. Tornar a iniciar després d'una fallada reprèn els passos pendents. També es pot reprendre una generació interrompuda per un reinici del servidor. Canviar participants, dificultat, rondes, model, mida del lot o pressupostos invalida el punt de recuperació. Reiniciar o eliminar una partida cancel·la la generació activa.
+## Recuperació i revelació
 
-El format públic de la partida es conserva; els punts de recuperació només són interns i al depurador del mestre. No s'ha d'exposar el depurador a jugadors.
+Els passos completats es persisteixen al punt de recuperació privat del JSON de la partida. Tornar a iniciar una generació fallida o interrompuda reprèn els passos vàlids pendents. La signatura de recuperació incorpora participants, dificultat, rondes, model, mida de lot, pressupostos i versió; si canvia, s'invalida el punt de recuperació. Reiniciar o eliminar partides cancel·la les generacions afectades.
 
-## Configuració i cost
+No exposeu checkpoints, solucions anticipades ni dades de depuració a la vista pública. Durant `PLAYING`, el backend publica pistes automàticament per ronda o manualment a petició del mestre; les pistes publicades s'identifiquen per ID per evitar duplicacions.
 
-Vegeu `apps/backend/.env.example`. El pressupost del pla creix amb el nombre de participants; fitxes i pistes tenen pressupostos separats. Una resposta truncada es reintenta amb un pressupost màxim de dues vegades l'inicial. Hi ha com a màxim tres intents per fase i una reparació global; l'SDK no afegeix reintents ocults. Els errors d'autenticació/configuració no es reintenten.
+## Temps, reintents i cost
 
-La telemetria suma només peticions reals al model, sense duplicar les mesures de l'orquestrador. El consum inclou intents fallits quan l'API retorna usage. Si una petició falla sense usage, el consum real d'aquella petició no es pot determinar des del client.
+Consulteu `apps/backend/.env.example` i `apps/backend/src/config/env.ts`. Es poden configurar límits de tokens per fase, mida i concurrència de lots i timeouts per pas i globals. Per defecte són 90 segons per pas i 600 segons globals.
 
-## Validació
+La IA utilitza reintents acotats (fins a tres en les fases que ho especifiquen) i pot ampliar el pressupost davant una resposta truncada. L'SDK no afegeix reintents ocults. Els errors d'autenticació/configuració no s'han de tractar com a errors transitoris. El límit de reparacions globals és independent dels reintents per petició.
 
-Des de `apps/backend`:
+La telemetria suma peticions reals sense duplicar mesures de l'orquestrador. El consum inclou intents fallits quan l'API retorna usage; si no hi ha usage, el consum queda indeterminat.
+
+## Validació automàtica
+
+Des de l'arrel:
 
 ```sh
-npm install --workspaces=false --ignore-scripts --package-lock=false
-npm run typecheck
-npm test
-npm run build
+pnpm --filter @cluedo/backend typecheck
+pnpm --filter @cluedo/backend test
+pnpm --filter @cluedo/backend build
 ```
 
-Les proves automàtiques substitueixen el transport d'OpenAI i imposen credencials fictícies. Verifiquen generacions amb 3, 8, 12 i 15 participants, contractes estrictes, recuperació, reparació, cancel·lació, truncament i Swagger. No mesuren la qualitat real del model.
+Les proves substitueixen el transport d'OpenAI amb credencials fictícies i comproven contractes, generació, recuperació, reparació, cancel·lació i Swagger. No mesuren la qualitat real del model. GitHub Actions també executa aquestes comprovacions per a canvis de backend rellevants.
 
-### Prova real abans de desplegar
+### Prova real opcional
 
-Amb `OPENAI_API_KEY` configurada en un entorn segur, executar explícitament:
+Només amb autorització explícita pel consum d'API, configureu `OPENAI_API_KEY` en un entorn segur i executeu, des de `apps/backend`:
 
 ```sh
 BENCHMARK_PLAYERS=3,8,12,15 BENCHMARK_RUNS=3 npm run test:live
 ```
 
-Aquesta ordre consumeix API i executa el mateix orquestrador amb emmagatzematge de prova a memòria, sense tocar les partides del servidor. Informa d'èxit, durada, intents i tokens per partida. Per estimar cost, establiu `BENCHMARK_INPUT_USD_PER_MILLION` i `BENCHMARK_OUTPUT_USD_PER_MILLION` amb les tarifes vigents; l'estimació tracta tota l'entrada com a no emmagatzemada en memòria cau.
+El benchmark permet 3–15 participants i 1–10 repeticions. Utilitza l'orquestrador real amb emmagatzematge de prova a memòria, sense tocar les partides del servidor. Informa d'èxit, durada, intents i tokens. Per estimar el cost, definiu `BENCHMARK_INPUT_USD_PER_MILLION` i `BENCHMARK_OUTPUT_USD_PER_MILLION` amb les tarifes vigents; estima tota l'entrada com a no emmagatzemada en memòria cau.
 
-Comparar amb el model anterior és possible executant la mateixa prova amb `OPENAI_MODEL=gpt-4o-mini`; això compara models sobre el flux nou, no equival a mesurar el flux antic.
+Compareu models repetint la mateixa prova amb `OPENAI_MODEL=gpt-6-luna` i `OPENAI_MODEL=gpt-6.2-sol`, sempre que el compte tingui accés. Això compara models sobre el flux actual, no sobre versions antigues de l'orquestrador.
 
-Abans de fusionar: comprovar accés real a Luna, revisar manualment casos de 15 jugadors, confirmar que es poden deduir els tres elements i registrar temps i cost observats. Les proves amb dades simulades no substitueixen aquesta validació. El desplegament i la fusió són passos separats de la PR.
+Abans de fusionar canvis de generació significatius, reviseu també la deduïbilitat de casos grans i els costos observats amb proves reals autoritzades. La fusió i el desplegament són passos separats.
