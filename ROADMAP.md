@@ -47,7 +47,7 @@ La documentació actual descriu SQLite, backend + player-ui + master-ui, game ID
 | Fase | Èpica | Etiqueta | Prioritat | Completades | Progrés | Estat |
 | --- | --- | --- | --- | ---: | ---: | --- |
 | 1 | AUTH — Autenticació del Master | `epic:auth` | P0 | 1/6 | 17% | Disseny completat; implementació pendent |
-| 1 | GAME — Multipartida i cicle de vida | `epic:multigame` | P0 | 0/9 | 0% | Pendent de verificació |
+| 1 | GAME — Multipartida i cicle de vida | `epic:multigame` | P0 | 1/9 | 11% | Auditoria completada; implementació pendent |
 | 2 | INFRA — Infraestructura i persistència | `epic:infrastructure` | P0 | 0/8 | 0% | Pendent de verificació |
 | 2 | SEC — Seguretat i privacitat | `epic:security` | P0 | 0/8 | 0% | Pendent de verificació |
 | 3 | OWNER — Owner UI i monitoratge | `epic:owner` | P0 | 0/8 | 0% | Pendent de verificació |
@@ -58,7 +58,7 @@ La documentació actual descriu SQLite, backend + player-ui + master-ui, game ID
 | 8 | AI — Integració i consum d’IA del Master | `epic:ai-usage` | P0 de llançament | 0/8 | 0% | Pendent de verificació |
 | Posterior | MON — Monetització futura | `epic:monetization` | Futur | 0/7 | 0% | Ajornada |
 
-**Progrés 1.0:** 1/76 tasques (1%). **Monetització futura:** 0/7 tasques (0%, ajornada).
+**Progrés 1.0:** 2/76 tasques (3%). **Monetització futura:** 0/7 tasques (0%, ajornada).
 
 La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’han d’atendre des del primer canvi que els afecti. No cal esperar una fase completa per resoldre dependències imprescindibles. AI és deliberadament l’última fase abans del llançament públic.
 
@@ -83,7 +83,7 @@ La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’ha
 - Dependències: AUTH (identitat i permisos).
 - Objectiu i criteri de tancament: Cada Master pot tenir com a màxim una partida no terminal; diferents Masters poden jugar simultàniament. La partida és temporal.
 
-- [ ] **GAME-01** — Auditar el suport existent de gameId, recuperació, persistència i Socket.IO; detectar estat compartit i accessos sense autoritzar.
+- [x] **GAME-01** — Auditar el suport existent de gameId, recuperació, persistència i Socket.IO; detectar estat compartit i accessos sense autoritzar. Evidència: [auditoria estàtica i pla de transició](docs/multigame-access-audit.md), 2026-12-23; resolució i validació funcional pendents.
 - [ ] **GAME-02** — Associar cada partida al Master propietari i garantir atòmicament una única partida activa per Master (incloent lobby i generació).
 - [ ] **GAME-03** — Adaptar REST i Socket.IO a l’aïllament per partida, autorització del propietari i concurrència.
 - [ ] **GAME-04** — Crear/validar l’accés per codi, enllaç i QR, nom temporal de participant i recuperació de sessió sense compte.
