@@ -37,6 +37,15 @@ Read [ROADMAP.md](ROADMAP.md) before any new task for the approved product direc
 * Preserve approved product principles: participants are temporary and do not register; one active game per Master, multiple Masters concurrently; retain only minimal statistics after the game is purged; free wizard selects a town and automatically determines locations/weapons/narrative; `owner-ui` uses protected backend APIs; i18n supports ca/es/en; premium and monetization are deferred.
 * Do not implement or assume support for ChatGPT plan usage until the final AI-usage epic is authorized and eligibility, multiplayer delegation and available models are verified. No paid live API tests without explicit authorization; no public launch with platform-funded user inference unless the Owner explicitly revises the commercial plan.
 
+## Production-safe delivery (mandatory)
+
+The game is already in use and merging to `main` can trigger production deployment. Apply [ROADMAP.md](ROADMAP.md#desenvolupament-incremental-i-continuïtat-en-producció-obligatori) to every task and PR:
+
+* Deliver complete, independently deployable increments. Preserve existing Master and Player gameplay; never merge a change that depends on a future PR to restore a working flow. Group inseparable tasks or keep incomplete additions inactive behind default-off flags without counting the feature as completed.
+* Preserve API, Socket.IO, data and client compatibility during deployment. Use incremental migrations with recovery/rollback planning, safe authorization transitions and active-game impact assessment. If safe transition cannot be guaranteed, block merge until the Owner approves a suitable window and recovery plan.
+* Verify applicable end-to-end gameplay regression with fixtures (no paid AI), typechecks, builds and CI. A critical unverified or failing check blocks readiness to merge. Document production impact, deployment order, risks and rollback/disable plan in the PR.
+* Merging, production flag activation and manual deployments still require explicit authorization. Verify deployment health after an authorized merge when possible.
+
 ## Git workflow
 
 * Start each new development task from the latest `main` on `Villadev/cluedo-ai`.
