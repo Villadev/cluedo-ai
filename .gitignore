@@ -7,3 +7,9 @@ pnpm-lock.yaml
 apps/backend/prisma/dev.db
 apps/backend/prisma/dev.db-journal
 .env
+
+# Local game data and SQLite sidecars; existing tracked legacy files are not removed here.
+*.db
+*.db-wal
+*.db-shm
+*.db-journal

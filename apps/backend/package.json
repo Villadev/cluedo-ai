@@ -10,7 +10,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "echo 'No lint configured for backend'",
     "test": "node --require ./src/tests/test-env.cjs --import tsx --test src/tests/*.test.ts",
-    "test:live": "tsx src/tests/generation-live.ts"
+    "test:live": "tsx src/tests/generation-live.ts",
+    "db:migrate": "tsx src/persistence/migrate-cli.ts",
+    "db:import-sqlite": "tsx src/persistence/import-cli.ts"
   },
   "dependencies": {
     "better-sqlite3": "^12.8.0",
@@ -18,6 +20,7 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "openai": "^4.104.0",
+    "pg": "^8.23.1",
     "rxjs": "7.8.2",
     "socket.io": "^4.8.1",
     "swagger-jsdoc": "^6.2.8",
@@ -30,6 +33,7 @@
     "@types/express": "^5.0.0",
     "@types/node": "^22.13.10",
     "tsx": "^4.19.3",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "@types/pg": "^8.23.1"
   }
 }

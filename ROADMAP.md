@@ -48,7 +48,7 @@ La documentació actual descriu SQLite, backend + player-ui + master-ui, game ID
 | --- | --- | --- | --- | ---: | ---: | --- |
 | 1 | AUTH — Autenticació del Master | `epic:auth` | P0 | 1/6 | 17% | Disseny completat; implementació pendent |
 | 1 | GAME — Multipartida i cicle de vida | `epic:multigame` | P0 | 1/9 | 11% | Auditoria completada; implementació pendent |
-| 2 | INFRA — Infraestructura i persistència | `epic:infrastructure` | P0 | 2/8 | 25% | Inventari i decisió de persistència completats; migració pendent |
+| 2 | INFRA — Infraestructura i persistència | `epic:infrastructure` | P0 | 2/8 | 25% | Inventari i decisió completats; migració en curs |
 | 2 | SEC — Seguretat i privacitat | `epic:security` | P0 | 0/8 | 0% | Pendent de verificació |
 | 3 | OWNER — Owner UI i monitoratge | `epic:owner` | P0 | 0/8 | 0% | Pendent de verificació |
 | 4 | I18N — Internacionalització | `epic:i18n` | P1 | 0/8 | 0% | Pendent de verificació |
@@ -101,7 +101,7 @@ La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’ha
 
 - [x] **INFRA-01** — Inventariar recursos, desplegaments i límits actuals; establir pressupost i objectius operatius. Evidència: [inventari de Render, Neon, límits i pressupost](docs/infrastructure-inventory.md), 2026-12-23. Tres serveis Free; SQLite efímer; pressupost actual sense ampliacions no aprovades. Objectius operatius inicials proposats; verificacions de migració, càrrega, factura/quotes reals i recuperació pendents.
 - [x] **INFRA-02** — Comparar SQLite i PostgreSQL, incloent concurrència, migracions, cost i persistència; documentar la decisió. Evidència: [decisió PostgreSQL/Neon i comparativa](docs/persistence-architecture.md), 2026-12-23. Aprovada per l'Owner; inventari completat a INFRA-01 i migració pendent.
-- [ ] **INFRA-03** — Implementar l’estratègia de persistència seleccionada amb migracions i compatibilitat amb les partides existents.
+- [ ] **INFRA-03** — Implementar l’estratègia de persistència seleccionada amb migracions i compatibilitat amb les partides existents. — En curs: [fonaments PostgreSQL, migració versionada, importació i proves](docs/postgres-migration.md). Pendents: adaptar el motor, l’orquestrador i REST/Socket.IO al repositori asíncron, regressió completa amb PostgreSQL i activació autoritzada.
 - [ ] **INFRA-04** — Definir entorns local, preproducció i producció; separar configuració, dades i secrets.
 - [ ] **INFRA-05** — Fer robusta la concurrència de generació, cues i backpressure, sense prometre una capacitat no mesurada.
 - [ ] **INFRA-06** — Configurar health checks, mètriques d’infraestructura i alertes bàsiques.
@@ -243,3 +243,5 @@ La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’ha
 - 2026-12-23 — Continuïtat en producció: cada increment ha de preservar el joc existent i ser desplegable de manera independent; els fonaments no actius no compten com a funcionalitats acabades.
 
 - 2026-12-23 — Roadmap inicial: 11 èpiques, 8 fases de desenvolupament + monetització futura. Priorització i criteris de progrés descrits en aquest document. No s’han creat features ni s’ha auditat tota la base de codi en aquesta PR de documentació.
+
+- 2026-12-23 — INFRA-03 (increment de fonaments): projecte Neon Cluedo AI creat en pla Free, migració verificada a la branca de validació i repositori PostgreSQL provat localment. SQLite segueix actiu; no es migren dades reals per decisió de l’Owner. [Detalls i portes de tancament](docs/postgres-migration.md). No suma progrés fins completar i validar el flux.
