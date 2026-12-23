@@ -10,6 +10,10 @@ See [ROADMAP.md](ROADMAP.md) for the approved commercial vision, ordered phases,
 
 See [AUTH-01 — Authentication architecture](docs/authentication-architecture.md). Clerk is the selected identity provider, with a dedicated application and separate development/production instances for Cluedo AI; no user or session sharing with other products. Master and Owner have accounts; Player stays anonymous with temporary game sessions. Business user IDs, roles, permissions and game ownership are controlled by the backend and its own database. The current SQLite persistence and existing gameplay remain unchanged until the corresponding implementation tasks are approved and validated.
 
+## Persistence architecture (approved design, not implemented)
+
+See [INFRA-02 — Persistence architecture](docs/persistence-architecture.md). PostgreSQL managed by Neon is the selected target, with an independent project for Cluedo AI and isolated environments. Keep game payloads in JSONB alongside relational ownership, lifecycle and version fields; accounts, participant sessions and minimal statistics are introduced by their respective tasks. Use versioned SQL migrations and an asynchronous persistence layer. Coordinate INFRA-01/03 before GAME-02. SQLite remains the current implementation until a verified, authorized transition. The Neon connector is an operational aid, not a substitute for repository migrations.
+
 ## Workspace
 
 This is a pnpm monorepo with packages under `apps/*`:

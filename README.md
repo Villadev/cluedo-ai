@@ -67,6 +67,7 @@ Each service has an app-specific Dockerfile using the repository root as the bui
 
 - [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md): architecture, state machine and game rules.
 - [AGENTS.md](AGENTS.md): engineering conventions and mandatory Git/PR workflow.
+- [Persistence decision (INFRA-02)](docs/persistence-architecture.md): selected PostgreSQL/Neon architecture and production-safe migration plan; SQLite remains the current runtime.
 - [AI generation](docs/generation-luna.md): model selection, generation pipeline, recovery, cost and validation.
 
 Changes should be made on dedicated branches from `main` and submitted through pull requests.
