@@ -48,7 +48,7 @@ La documentació actual descriu SQLite, backend + player-ui + master-ui, game ID
 | --- | --- | --- | --- | ---: | ---: | --- |
 | 1 | AUTH — Autenticació del Master | `epic:auth` | P0 | 1/6 | 17% | Disseny completat; implementació pendent |
 | 1 | GAME — Multipartida i cicle de vida | `epic:multigame` | P0 | 1/9 | 11% | Auditoria completada; implementació pendent |
-| 2 | INFRA — Infraestructura i persistència | `epic:infrastructure` | P0 | 2/8 | 25% | Inventari i decisió completats; migració funcional preparada, activació pendent |
+| 2 | INFRA — Infraestructura i persistència | `epic:infrastructure` | P0 | 3/8 | 38% | Inventari, decisió i migració a PostgreSQL completats |
 | 2 | SEC — Seguretat i privacitat | `epic:security` | P0 | 0/8 | 0% | Pendent de verificació |
 | 3 | OWNER — Owner UI i monitoratge | `epic:owner` | P0 | 0/8 | 0% | Pendent de verificació |
 | 4 | I18N — Internacionalització | `epic:i18n` | P1 | 0/8 | 0% | Pendent de verificació |
@@ -58,7 +58,7 @@ La documentació actual descriu SQLite, backend + player-ui + master-ui, game ID
 | 8 | AI — Integració i consum d’IA del Master | `epic:ai-usage` | P0 de llançament | 0/8 | 0% | Pendent de verificació |
 | Posterior | MON — Monetització futura | `epic:monetization` | Futur | 0/7 | 0% | Ajornada |
 
-**Progrés 1.0:** 4/76 tasques (5%). **Monetització futura:** 0/7 tasques (0%, ajornada).
+**Progrés 1.0:** 5/76 tasques (7%). **Monetització futura:** 0/7 tasques (0%, ajornada).
 
 La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’han d’atendre des del primer canvi que els afecti. No cal esperar una fase completa per resoldre dependències imprescindibles. AI és deliberadament l’última fase abans del llançament públic.
 
@@ -101,7 +101,7 @@ La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’ha
 
 - [x] **INFRA-01** — Inventariar recursos, desplegaments i límits actuals; establir pressupost i objectius operatius. Evidència: [inventari de Render, Neon, límits i pressupost](docs/infrastructure-inventory.md), 2026-12-23. Tres serveis Free; SQLite efímer; pressupost actual sense ampliacions no aprovades. Objectius operatius inicials proposats; verificacions de migració, càrrega, factura/quotes reals i recuperació pendents.
 - [x] **INFRA-02** — Comparar SQLite i PostgreSQL, incloent concurrència, migracions, cost i persistència; documentar la decisió. Evidència: [decisió PostgreSQL/Neon i comparativa](docs/persistence-architecture.md), 2026-12-23. Aprovada per l'Owner; inventari completat a INFRA-01 i migració pendent.
-- [ ] **INFRA-03** — Implementar l’estratègia de persistència seleccionada amb migracions i compatibilitat amb les partides existents. — En curs: [runtime SQLite/PostgreSQL i validació integral local](docs/postgres-migration.md). CI del canvi funcional superat. Pendents: credencial de producció Neon i activació autoritzada amb comprovació de salut i recorregut.
+- [x] **INFRA-03** — Implementar l’estratègia de persistència seleccionada amb migracions i compatibilitat amb les partides existents. Evidència: [migració i validació](docs/postgres-migration.md), [PR #194](https://github.com/Villadev/cluedo-ai/pull/194), 2026-12-23. PostgreSQL actiu a Render; salut, creació/lectura de partida, incorporació i reconnexió de jugador verificades i escriptures confirmades a Neon. Adaptador SQLite legacy validat; no s'han importat dades reals per decisió de l’Owner.
 - [ ] **INFRA-04** — Definir entorns local, preproducció i producció; separar configuració, dades i secrets.
 - [ ] **INFRA-05** — Fer robusta la concurrència de generació, cues i backpressure, sense prometre una capacitat no mesurada.
 - [ ] **INFRA-06** — Configurar health checks, mètriques d’infraestructura i alertes bàsiques.
@@ -247,3 +247,4 @@ La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’ha
 - 2026-12-23 — INFRA-03 (increment de fonaments): projecte Neon Cluedo AI creat en pla Free, migració verificada a la branca de validació i repositori PostgreSQL provat localment. SQLite segueix actiu; no es migren dades reals per decisió de l’Owner. [Detalls i portes de tancament](docs/postgres-migration.md). No suma progrés fins completar i validar el flux.
 
 - 2026-12-23 — INFRA-03 (segon increment): motor asíncron i selector explícit de persistència, regressió REST/Socket.IO amb SQLite legacy i PostgreSQL 17 local, recuperació i cancel·lació. Esquema 001 aplicat a Neon production amb autorització explícita i zero partides verificades. Mantenim SQLite per defecte; credencial d’aplicació, activació de Neon a Render i comprovacions operatives encara pendents.
+- 2026-12-23 — INFRA-03 (tancament): PR #194 fusionada per l’Owner; backend, player i master desplegats correctament a Render. PostgreSQL 17/Neon actiu amb rol d’aplicació separat. /health correcte, partida sintètica creada i llegida, incorporació i reconnexió des de player-ui i canvi de versió 1 a 2 verificat a Neon. No s'ha iniciat la generació d'IA. Les proves de càrrega, alertes i recuperació operativa continuen a INFRA-05/06/07/08.
