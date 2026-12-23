@@ -55,6 +55,25 @@ The backend CI workflow runs typecheck, fixture-based tests and build using Node
 
 Live model benchmarks consume API credits and are not part of the default test suite. See [generation documentation](docs/generation-luna.md).
 
+## PostgreSQL persistence (INFRA-03)
+
+The asynchronous game engine supports both SQLite (default, including existing databases) and PostgreSQL. The live backend remains SQLite until an authorized cutover. Do not set SQLite's `DATABASE_URL` to a PostgreSQL connection string. Set `PERSISTENCE_DRIVER=postgres` and `POSTGRES_URL` to an authorized application connection only after migrations. Startup checks the selected repository; a failed connection never falls back to SQLite.
+
+From `apps/backend`, configure `POSTGRES_MIGRATION_URL` with the direct connection to an authorized, empty test database. Then run:
+
+```sh
+npm run db:migrate
+# Optional, offline SQLite snapshot only:
+npm run db:import-sqlite -- /path/to/authorized-snapshot.db
+# With TEST_POSTGRES_URL set to a dedicated disposable test database:
+npm test
+# REST + Socket.IO runtime tests (SQLite fixture and dedicated local PostgreSQL cluedo_test)
+npm run test:runtime
+TEST_RUNTIME_DRIVER=postgres npm run test:runtime
+```
+
+See [INFRA-03](docs/postgres-migration.md) for workflow, status and production safeguards. No real data import or change of production configuration is required or authorized by these commands alone. The migration URL is direct and should not be configured on Render; the application URL should use a least-privilege role.
+
 ## Docker and deployment
 
 The root `docker-compose.yml` is a local reference for the three services. Supply backend credentials and allowed frontend origins via a secure environment configuration before starting; the compose file does not inject the required API key by default. Persist the SQLite database outside the ephemeral container filesystem.
@@ -69,6 +88,7 @@ Each service has an app-specific Dockerfile using the repository root as the bui
 - [AGENTS.md](AGENTS.md): engineering conventions and mandatory Git/PR workflow.
 - [Infrastructure inventory (INFRA-01)](docs/infrastructure-inventory.md): verified Render resources, Free plan limitations, current budget and operational targets.
 - [Persistence decision (INFRA-02)](docs/persistence-architecture.md): selected PostgreSQL/Neon architecture and production-safe migration plan; SQLite remains the current runtime.
+- [PostgreSQL migration (INFRA-03)](docs/postgres-migration.md): versioned schema, adapter, tooling, validation and remaining rollout gates.
 - [AI generation](docs/generation-luna.md): model selection, generation pipeline, recovery, cost and validation.
 
 Changes should be made on dedicated branches from `main` and submitted through pull requests.

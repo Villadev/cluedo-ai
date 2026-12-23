@@ -10,9 +10,9 @@ See [ROADMAP.md](ROADMAP.md) for the approved commercial vision, ordered phases,
 
 See [AUTH-01 — Authentication architecture](docs/authentication-architecture.md). Clerk is the selected identity provider, with a dedicated application and separate development/production instances for Cluedo AI; no user or session sharing with other products. Master and Owner have accounts; Player stays anonymous with temporary game sessions. Business user IDs, roles, permissions and game ownership are controlled by the backend and its own database. The current SQLite persistence and existing gameplay remain unchanged until the corresponding implementation tasks are approved and validated.
 
-## Persistence architecture (approved design, not implemented)
+## Persistence architecture (migration in progress)
 
-See [INFRA-02 — Persistence architecture](docs/persistence-architecture.md). PostgreSQL managed by Neon is the selected target, with an independent project for Cluedo AI and isolated environments. Keep game payloads in JSONB alongside relational ownership, lifecycle and version fields; accounts, participant sessions and minimal statistics are introduced by their respective tasks. Use versioned SQL migrations and an asynchronous persistence layer. Coordinate INFRA-01/03 before GAME-02. SQLite remains the current implementation until a verified, authorized transition. The Neon connector is an operational aid, not a substitute for repository migrations.
+See [INFRA-02 — Persistence architecture](docs/persistence-architecture.md). PostgreSQL managed by Neon is the selected target, with an independent project for Cluedo AI and isolated environments. Keep game payloads in JSONB alongside relational ownership, lifecycle and version fields; accounts, participant sessions and minimal statistics are introduced by their respective tasks. Use versioned SQL migrations and an asynchronous persistence layer. Coordinate INFRA-01/03 before GAME-02. SQLite remains the current runtime until a verified, authorized transition. INFRA-03 wires an asynchronous version-checked repository into the game engine, case orchestration, HTTP and WebSocket paths. The selected driver is explicit (SQLite by default; PostgreSQL via PERSISTENCE_DRIVER=postgres and POSTGRES_URL). Migrations are explicit; no automatic fallback. See [migration status and validation](docs/postgres-migration.md). The Neon connector is an operational aid, not a substitute for repository migrations.
 
 ## Workspace
 
@@ -20,7 +20,7 @@ This is a pnpm monorepo with packages under `apps/*`:
 
 | Application | Responsibility |
 | --- | --- |
-| `apps/backend` | Express API, authoritative game engine, case generation, SQLite persistence, Socket.IO transport and Swagger |
+| `apps/backend` | Express API, authoritative game engine, case generation, SQLite/PostgreSQL persistence, Socket.IO transport and Swagger |
 | `apps/player-ui` | Angular player experience: join/recover a session, private character information, chats, clues, detective notebook, accusations and final solution |
 | `apps/master-ui` | Angular control center: lobby settings, generation progress, participants, game tracking, manual clue publication, timelines, solution and debugging |
 
@@ -38,7 +38,7 @@ The frontend applications use Angular 21, RxJS, PrimeNG and Socket.IO Client. Ty
 
 ## Persistence and communication
 
-`DbService` uses SQLite via `better-sqlite3`. `GameStoreService` stores game payloads as JSON in the `games` table, keyed by game ID; `DATABASE_URL` is a filesystem path (default: `game.db` in the backend process working directory).
+`DbService` uses SQLite via `better-sqlite3`. `GameStoreService` coordinates per-game mutations over an async repository with optimistic versions. SQLite stores JSON, PostgreSQL JSONB; both use game IDs as keys. `DATABASE_URL` remains a SQLite filesystem path (default: `game.db`); PostgreSQL uses `POSTGRES_URL`. Run only one active backend writer process until distributed coordination is implemented (GAME-03/INFRA-05).
 
 Game and player recovery codes allow session resolution (UUIDs are also supported). REST endpoints are mounted under `/game`; Swagger is at `/api-docs`. Socket.IO provides game-scoped events, question queues, synchronization and chat delivery. Keep private data and generation diagnostics out of player-facing views.
 

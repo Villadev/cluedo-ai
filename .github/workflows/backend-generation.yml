@@ -8,6 +8,22 @@ on:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cluedo_test
+          POSTGRES_PASSWORD: cluedo_test
+          POSTGRES_DB: cluedo_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cluedo_test -d cluedo_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_POSTGRES_URL: postgresql://cluedo_test:cluedo_test@127.0.0.1:5432/cluedo_test
     defaults:
       run:
         working-directory: apps/backend
@@ -17,6 +33,9 @@ jobs:
         with:
           node-version: 22
       - run: npm install --workspaces=false --ignore-scripts --package-lock=false
+      - run: npm rebuild better-sqlite3
       - run: npm run typecheck
       - run: npm test
+      - run: npm run test:runtime
+      - run: TEST_RUNTIME_DRIVER=postgres npm run test:runtime
       - run: npm run build

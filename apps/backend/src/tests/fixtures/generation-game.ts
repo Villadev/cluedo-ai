@@ -1,4 +1,5 @@
 import type { Game } from '../../types/game.types.js';
+import { GameWriteConflict, type GameRepository, type StoredGame } from '../../persistence/game-repository.js';
 import { GameStoreService } from '../../services/game-store.service.js';
 export function gameFor(count: number): Game {
   return {
@@ -14,11 +15,31 @@ export function gameFor(count: number): Game {
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
   };
 }
-export function memoryStore(initial: Game) {
-  let saved = structuredClone(initial);
-  return {
-    getById: () => structuredClone(saved),
-    list: () => [structuredClone(saved)],
-    save: (value: Game) => { saved = structuredClone(value); }
-  } as unknown as GameStoreService;
+export function memoryStore(initial: Game): GameStoreService {
+  const games = new Map<string, StoredGame>([[initial.id, { game: structuredClone(initial), version: '1' }]]);
+  const repository: GameRepository = {
+    async getById(id) { return structuredClone(games.get(id)); },
+    async list() { return structuredClone([...games.values()]); },
+    async create(game) {
+      if (games.has(game.id)) throw new GameWriteConflict();
+      const row = { game: structuredClone(game), version: '1' };
+      games.set(game.id, row);
+      return structuredClone(row);
+    },
+    async save(game, expectedVersion) {
+      const row = games.get(game.id);
+      if (!row || row.version !== expectedVersion) throw new GameWriteConflict();
+      const saved = { game: structuredClone(game), version: String(BigInt(row.version) + 1n) };
+      games.set(game.id, saved);
+      return structuredClone(saved);
+    },
+    async delete(id, expectedVersion) {
+      if (games.get(id)?.version !== expectedVersion) throw new GameWriteConflict();
+      games.delete(id);
+    },
+    async clear() { games.clear(); },
+    async check() {},
+    async close() {}
+  };
+  return new GameStoreService(repository);
 }

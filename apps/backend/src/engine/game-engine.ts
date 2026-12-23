@@ -39,7 +39,7 @@ const MIN_SUSPECTS = 4;
 
 export class GameEngine {
   private onSystemEvent?: (gameId: string, message: string, type?: ChatMessage['type'], roundNumber?: number, sequenceId?: number, timestamp?: number) => void;
-  private onGameStateChange?: (gameId: string, state: GameState) => void;
+  private onGameStateChange?: (gameId: string, state: GameState, info: ReturnType<GameEngine['stateInfo']>) => void;
   private orchestrator: CaseOrchestratorService;
 
   constructor(
@@ -71,17 +71,25 @@ export class GameEngine {
   }
 
 
-  public setGameStateChangeListener(listener: (gameId: string, state: GameState) => void): void {
+  public setGameStateChangeListener(listener: (gameId: string, state: GameState, info: ReturnType<GameEngine['stateInfo']>) => void): void {
     this.onGameStateChange = listener;
   }
 
-  private emitStateChange(gameId: string, state: GameState): void {
-    if (this.onGameStateChange) {
-      this.onGameStateChange(gameId, state);
-    }
+  private emitStateChange(game: Game): void {
+    this.onGameStateChange?.(game.id, game.state, this.stateInfo(game));
   }
 
-  public createGame(maxRounds: number = 5, name: string = 'Misteri', difficulty: Difficulty = 'hard', generationModel?: GenerationModel): Game {
+  private async commitAndEmit(game: Game, previousSequenceId: number, previousState: GameState): Promise<void> {
+    await this.store.save(game);
+    for (const message of game.chatHistory) {
+      if (message.sequenceId !== undefined && message.sequenceId >= previousSequenceId) {
+        this.onSystemEvent?.(game.id, message.message, message.type, message.roundNumber, message.sequenceId, message.timestamp);
+      }
+    }
+    if (game.state !== previousState) this.emitStateChange(game);
+  }
+
+  public async createGame(maxRounds: number = 5, name: string = 'Misteri', difficulty: Difficulty = 'hard', generationModel?: GenerationModel): Promise<Game> {
     const timestamp = nowIso();
     const game: Game = {
       id: generateId(),
@@ -113,7 +121,7 @@ export class GameEngine {
     };
 
     game.code = this.makeCode(game.name!, game.id, 8);
-    this.store.save(game);
+    await this.store.withGame(game.id, () => this.store.create(game));
     return game;
   }
 
@@ -122,8 +130,8 @@ export class GameEngine {
     return `${slug}-${id.replace(/-/g, '').slice(0, length).toUpperCase()}`;
   }
 
-  public resolveSession(gameCode: string, playerCode?: string): { gameId: string; playerId?: string } {
-    const games = this.store.list().filter(g => g.id.toLowerCase() === gameCode.toLowerCase() || (g.code || this.makeCode(g.name || 'Misteri', g.id, 8)).toLowerCase() === gameCode.toLowerCase());
+  public async resolveSession(gameCode: string, playerCode?: string): Promise<{ gameId: string; playerId?: string }> {
+    const games = (await this.store.list()).filter(g => g.id.toLowerCase() === gameCode.toLowerCase() || (g.code || this.makeCode(g.name || 'Misteri', g.id, 8)).toLowerCase() === gameCode.toLowerCase());
     if (games.length !== 1) throw new Error('Partida no trobada o codi ambigu');
     const game = games[0]!;
     if (!playerCode) return { gameId: game.id };
@@ -133,141 +141,148 @@ export class GameEngine {
   }
 
   public async addPlayer(gameId: string, nickname: string): Promise<Game> {
-    const game = this.getGameOrThrow(gameId);
-    if (game.state === GameStates.GENERATING) {
-      throw new Error("No es poden afegir jugadors mentre s'està generant el cas.");
-    }
-    if (game.state !== GameStates.LOBBY) {
-      throw new Error("La partida no està en fase de registre.");
-    }
+    return this.store.withGame(gameId, async () => {
+      const game = await this.getGameOrThrow(gameId);
+      if (game.state === GameStates.GENERATING) {
+        throw new Error("No es poden afegir jugadors mentre s'està generant el cas.");
+      }
+      if (game.state !== GameStates.LOBBY) {
+        throw new Error("La partida no està en fase de registre.");
+      }
 
-    const normalizedNickname = nickname.trim().toLowerCase();
-    if (game.players.some(p => p.nickname.trim().toLowerCase() === normalizedNickname)) {
-      throw new Error("Aquest sobrenom ja està en ús.");
-    }
-    if (game.players.length >= MAX_PLAYERS) {
-      throw new Error("S'ha assolit el límit de jugadors.");
-    }
+      const normalizedNickname = nickname.trim().toLowerCase();
+      if (game.players.some(p => p.nickname.trim().toLowerCase() === normalizedNickname)) {
+        throw new Error("Aquest sobrenom ja està en ús.");
+      }
+      if (game.players.length >= MAX_PLAYERS) {
+        throw new Error("S'ha assolit el límit de jugadors.");
+      }
 
-    const player: Player = {
-      id: generateId(),
-      nickname,
-      characterId: null,
-      isReady: false,
-      isEliminated: false,
-      hasAccused: false,
-      askedThisRound: false,
-      accusedThisRound: false,
-      accusationCooldown: 0,
-      type: "real"
-    };
+      const player: Player = {
+        id: generateId(),
+        nickname,
+        characterId: null,
+        isReady: false,
+        isEliminated: false,
+        hasAccused: false,
+        askedThisRound: false,
+        accusedThisRound: false,
+        accusationCooldown: 0,
+        type: "real"
+      };
 
-    player.code = this.makeCode(nickname, player.id, 6);
-    game.players.push(player);
-    game.updatedAt = nowIso();
-    this.store.save(game);
+      player.code = this.makeCode(nickname, player.id, 6);
+      game.players.push(player);
+      game.updatedAt = nowIso();
+      this.recordTimelineEvent(game, {
+        type: 'PLAYER_JOIN',
+        playerId: player.id,
+        description: `Jugador afegit: ${nickname}`
+      });
+      await this.store.save(game);
 
-    this.recordTimelineEvent(game, {
-      type: 'PLAYER_JOIN',
-      playerId: player.id,
-      description: `Jugador afegit: ${nickname}`
+      return game;
     });
-
-    return game;
   }
 
   public async startGame(gameId: string): Promise<Game> {
-    const game = this.getGameOrThrow(gameId);
+    return this.store.withGame(gameId, async () => {
+      const game = await this.getGameOrThrow(gameId);
 
-    if (game.state !== GameStates.LOBBY && !(game.state === GameStates.GENERATING && !this.orchestrator.isGenerating(gameId))) {
-      throw new Error("La partida ja ha començat.");
-    }
-
-    if (game.players.length < 2) {
-      throw new Error("Es necessiten almenys 2 jugadors reals.");
-    }
-
-    if (game.players.length < MIN_SUSPECTS) {
-      const npcCount = MIN_SUSPECTS - game.players.length;
-      let npcIndex = 1;
-      for (let i = 0; i < npcCount; i++) {
-        let npcNickname = `Sospitós ${npcIndex}`;
-        while (game.players.some(p => p.nickname.trim().toLowerCase() === npcNickname.toLowerCase())) {
-          npcIndex++;
-          npcNickname = `Sospitós ${npcIndex}`;
-        }
-
-        const npc: Player = {
-          id: generateId(),
-          nickname: npcNickname,
-          characterId: null,
-          isReady: true,
-          isEliminated: false,
-          hasAccused: false,
-          askedThisRound: false,
-          accusedThisRound: false,
-          accusationCooldown: 0,
-          type: "npc"
-        };
-        game.players.push(npc);
-        npcIndex++;
+      if (game.state !== GameStates.LOBBY && !(game.state === GameStates.GENERATING && !this.orchestrator.isGenerating(gameId))) {
+        throw new Error("La partida ja ha començat.");
       }
-    }
 
-    game.state = GameStates.GENERATING;
-    game.generationPhase = GenerationPhases.SKELETON;
-    game.generationStepStartedAt = Date.now();
-    game.generationAttempts = 1;
-    game.generationError = undefined;
-    this.emitStateChange(gameId, game.state);
-    this.store.save(game);
+      if (game.players.length < 2) {
+        throw new Error("Es necessiten almenys 2 jugadors reals.");
+      }
 
-    // Generation is async
-    this.orchestrator.generateCase(gameId, game.difficulty, game.maxRounds).catch(err => {
-        console.error("[GAME ENGINE] Async generation error:", err);
+      if (game.players.length < MIN_SUSPECTS) {
+        const npcCount = MIN_SUSPECTS - game.players.length;
+        let npcIndex = 1;
+        for (let i = 0; i < npcCount; i++) {
+          let npcNickname = `Sospitós ${npcIndex}`;
+          while (game.players.some(p => p.nickname.trim().toLowerCase() === npcNickname.toLowerCase())) {
+            npcIndex++;
+            npcNickname = `Sospitós ${npcIndex}`;
+          }
+
+          const npc: Player = {
+            id: generateId(),
+            nickname: npcNickname,
+            characterId: null,
+            isReady: true,
+            isEliminated: false,
+            hasAccused: false,
+            askedThisRound: false,
+            accusedThisRound: false,
+            accusationCooldown: 0,
+            type: "npc"
+          };
+          game.players.push(npc);
+          npcIndex++;
+        }
+      }
+
+      game.state = GameStates.GENERATING;
+      game.generationPhase = GenerationPhases.SKELETON;
+      game.generationStepStartedAt = Date.now();
+      game.generationAttempts = 1;
+      game.generationError = undefined;
+      await this.store.save(game);
+      this.emitStateChange(game);
+
+      // Generation is async
+      this.orchestrator.generateCase(gameId, game.difficulty, game.maxRounds).catch(err => {
+          console.error("[GAME ENGINE] Async generation error:", err);
+      });
+
+      return game;
     });
-
-    return game;
   }
 
   public async playGame(gameId: string): Promise<Game> {
-    const game = this.getGameOrThrow(gameId);
-    if (game.state !== GameStates.PLAYER_INFO) {
-      throw new Error("La partida no està en fase de revelació de personatges.");
-    }
+    return this.store.withGame(gameId, async () => {
+      const game = await this.getGameOrThrow(gameId);
+      if (game.state !== GameStates.PLAYER_INFO) {
+        throw new Error("La partida no està en fase de revelació de personatges.");
+      }
 
-    game.state = GameStates.PLAYING;
-    game.roundNumber = 1;
-    game.updatedAt = nowIso();
+      const previousState = game.state;
+      const previousSequenceId = game.nextSequenceId;
+      game.state = GameStates.PLAYING;
+      game.roundNumber = 1;
+      game.updatedAt = nowIso();
 
-    const firstRealPlayerIndex = game.players.findIndex(p => p.type === 'real');
-    game.currentTurnIndex = firstRealPlayerIndex >= 0 ? firstRealPlayerIndex : 0;
+      const firstRealPlayerIndex = game.players.findIndex(p => p.type === 'real');
+      game.currentTurnIndex = firstRealPlayerIndex >= 0 ? firstRealPlayerIndex : 0;
 
-    this.recordTimelineEvent(game, {
-      type: 'STATE_CHANGE',
-      description: "L'investigació ha començat."
+      this.recordTimelineEvent(game, {
+        type: 'STATE_CHANGE',
+        description: "L'investigació ha començat."
+      });
+
+      const msg = `Comença la ronda ${game.roundNumber}.`;
+      console.log("[ROUND START DETECTED]", game.roundNumber);
+      this.pushSystemMessage(game, msg);
+      // Reveal Round 1 clues in the same durable state transition.
+      this.revealCluesForRound(game, 1);
+      await this.commitAndEmit(game, previousSequenceId, previousState);
+
+      return game;
     });
-
-    this.emitStateChange(game.id, game.state);
-
-    const msg = `Comença la ronda ${game.roundNumber}.`;
-    console.log("[ROUND START DETECTED]", game.roundNumber);
-    { const { seq, timestamp } = this.pushSystemMessage(game, msg); if (this.onSystemEvent) { this.onSystemEvent(game.id, msg, 'system', game.roundNumber, seq, timestamp); } }
-    this.store.save(game);
-
-    // Reveal Round 1 clues when playing actually starts
-    this.revealCluesForRound(game, 1);
-
-    return game;
   }
 
-  public getGame(gameId: string, playerId?: string): PublicGameView {
-    const game = this.getGameOrThrow(gameId);
-    return this.getPublicState(gameId, playerId);
+  public async getGame(gameId: string, playerId?: string): Promise<PublicGameView> {
+    return await this.getPublicState(gameId, playerId);
   }
 
-  public getPublicState(gameId: string, playerId?: string): PublicGameView {
-    const game = this.getGameOrThrow(gameId);
+  public async getPublicState(gameId: string, playerId?: string): Promise<PublicGameView> {
+    const game = await this.getGameOrThrow(gameId);
+    return this.publicState(game, playerId);
+  }
+
+  private publicState(game: Game, playerId?: string): PublicGameView {
     const player = playerId ? game.players.find(p => p.id === playerId) : undefined;
     const publishedClueIds = new Set(game.chatHistory.filter(message => message.type === 'clue').map(message => message.clueId));
 
@@ -319,25 +334,34 @@ export class GameEngine {
     };
   }
 
-  public getChatHistory(gameId: string): ChatMessage[] {
-    const game = this.getGameOrThrow(gameId);
+  public async getResyncData(gameId: string, playerId?: string): Promise<{ gameState: PublicGameView; chatHistory: ChatMessage[] }> {
+    const game = await this.getGameOrThrow(gameId);
+    return { gameState: this.publicState(game, playerId), chatHistory: game.chatHistory };
+  }
+
+  public async getChatHistory(gameId: string): Promise<ChatMessage[]> {
+    const game = await this.getGameOrThrow(gameId);
     return game.chatHistory;
   }
 
-  public recordChatMessage(gameId: string, message: ChatMessage): void {
-    const game = this.getGameOrThrow(gameId);
+  public async recordChatMessage(gameId: string, message: ChatMessage): Promise<void> {
+    return this.store.withGame(gameId, async () => {
+      const game = await this.getGameOrThrow(gameId);
 
-    // Check for duplicates
-    if (message.sequenceId !== undefined) {
-        const exists = game.chatHistory.some(m => m.sequenceId === message.sequenceId && m.type === message.type);
-        if (exists) return;
-    }
+      // Check for duplicates
+      if (message.sequenceId !== undefined) {
+          const exists = game.chatHistory.some(m => m.sequenceId === message.sequenceId && m.type === message.type);
+          if (exists) return;
+      }
 
-    this.store.appendChatMessage(gameId, message);
+      game.chatHistory.push(message);
+      game.updatedAt = nowIso();
+      await this.store.save(game);
+    });
   }
 
   public async askQuestion(gameId: string, input: AskQuestionInput): Promise<{ game: Game, response: string }> {
-    let game = this.getGameOrThrow(gameId);
+    let game = await this.getGameOrThrow(gameId);
     let player = this.getPlayerOrThrow(game, input.playerId);
 
     if (game.state !== GameStates.PLAYING) {
@@ -353,130 +377,147 @@ export class GameEngine {
     }
 
     const roundNumber = game.roundNumber;
-    const publicStateStr = JSON.stringify(this.getPublicState(game.id, player.id));
+    const publicStateStr = JSON.stringify(this.publicState(game, player.id));
 
     const aiResult = await this.aiService.respondToQuestion(game.id, publicStateStr, input.question, game.difficulty);
 
-    // A clue or another player’s action may have been saved while the model was answering.
-    game = this.getGameOrThrow(gameId);
-    if (game.state !== GameStates.PLAYING || game.roundNumber !== roundNumber) {
-      throw new HttpError(409, 'La ronda ha canviat mentre es preparava la resposta.');
-    }
-    player = this.getPlayerOrThrow(game, input.playerId);
-    this.assertActivePlayer(player);
-    if (player.askedThisRound) {
-      throw new HttpError(409, 'Ja has fet una pregunta en aquesta ronda');
-    }
+    // Re-read and serialize the write, without holding a lock during AI.
+    return this.store.withGame(gameId, async () => {
+      game = await this.getGameOrThrow(gameId);
+      if (game.state !== GameStates.PLAYING || game.roundNumber !== roundNumber) {
+        throw new HttpError(409, 'La ronda ha canviat mentre es preparava la resposta.');
+      }
+      player = this.getPlayerOrThrow(game, input.playerId);
+      this.assertActivePlayer(player);
+      if (player.askedThisRound) {
+        throw new HttpError(409, 'Ja has fet una pregunta en aquesta ronda');
+      }
 
-    const questionMsg: ChatMessage = {
-      type: 'player',
-      playerId: player.id,
-      playerName: player.nickname,
-      message: input.question,
-      timestamp: Date.now(),
-      roundNumber: game.roundNumber,
-      sequenceId: game.nextSequenceId++
-    };
-    game.chatHistory.push(questionMsg);
+      const questionMsg: ChatMessage = {
+        type: 'player',
+        playerId: player.id,
+        playerName: player.nickname,
+        message: input.question,
+        timestamp: Date.now(),
+        roundNumber: game.roundNumber,
+        sequenceId: game.nextSequenceId++
+      };
+      game.chatHistory.push(questionMsg);
 
-    const narratorMsg: ChatMessage = {
-      type: 'narrator',
-      playerName: 'Narrador 🕵️‍♂️',
-      message: aiResult.response,
-      timestamp: Date.now(),
-      roundNumber: game.roundNumber,
-      sequenceId: game.nextSequenceId++
-    };
-    game.chatHistory.push(narratorMsg);
+      const narratorMsg: ChatMessage = {
+        type: 'narrator',
+        playerName: 'Narrador 🕵️‍♂️',
+        message: aiResult.response,
+        timestamp: Date.now(),
+        roundNumber: game.roundNumber,
+        sequenceId: game.nextSequenceId++
+      };
+      game.chatHistory.push(narratorMsg);
 
-    player.askedThisRound = true;
-    game.updatedAt = nowIso();
-    this.store.save(game);
+      player.askedThisRound = true;
+      game.updatedAt = nowIso();
+      await this.store.save(game);
 
-    return { game, response: aiResult.response };
+      return { game, response: aiResult.response };
+    });
   }
 
   public async makeAccusation(gameId: string, input: AccusationInput): Promise<{ game: Game, success: boolean }> {
-    const game = this.getGameOrThrow(gameId);
-    const player = this.getPlayerOrThrow(game, input.playerId);
+    return this.store.withGame(gameId, async () => {
+      const game = await this.getGameOrThrow(gameId);
+      const player = this.getPlayerOrThrow(game, input.playerId);
 
-    if (game.state !== GameStates.PLAYING) {
-      throw new Error('La partida no està en curs');
-    }
+      if (game.state !== GameStates.PLAYING) {
+        throw new Error('La partida no està en curs');
+      }
 
 
 
 
-    this.assertActivePlayer(player);
+      this.assertActivePlayer(player);
 
-    if (player.accusedThisRound) {
-      throw new Error('Ja has fet una acusació en aquesta ronda');
-    }
+      if (player.accusedThisRound) {
+        throw new Error('Ja has fet una acusació en aquesta ronda');
+      }
 
-    if (player.accusationCooldown > 0) {
-      throw new Error(`Has d'esperar ${player.accusationCooldown} rondes per tornar a acusar`);
-    }
+      if (player.accusationCooldown > 0) {
+        throw new Error(`Has d'esperar ${player.accusationCooldown} rondes per tornar a acusar`);
+      }
 
-    const isCorrect =
-      input.accusedPlayerId === game.murder?.killerPlayerId &&
-      input.weapon.toLowerCase() === game.murder?.weapon.toLowerCase() &&
-      input.location.toLowerCase() === game.murder?.location.toLowerCase();
+      const previousSequenceId = game.nextSequenceId;
+      const previousState = game.state;
+      const isCorrect =
+        input.accusedPlayerId === game.murder?.killerPlayerId &&
+        input.weapon.toLowerCase() === game.murder?.weapon.toLowerCase() &&
+        input.location.toLowerCase() === game.murder?.location.toLowerCase();
 
-    if (isCorrect) {
-      game.state = GameStates.FINISHED;
-      game.winnerPlayerId = player.id;
-      game.winnerType = 'INVESTIGATORS';
+      if (isCorrect) {
+        game.state = GameStates.FINISHED;
+        game.winnerPlayerId = player.id;
+        game.winnerType = 'INVESTIGATORS';
 
-      const msg = `¡Felicitats! En ${player.nickname} ha resolt el cas. L'assassí era ${game.solution?.assassin}.`;
-      this.recordTimelineEvent(game, {
-        type: 'GAME_END',
-        playerId: player.id,
-        description: msg
-      });
+        const msg = `¡Felicitats! En ${player.nickname} ha resolt el cas. L'assassí era ${game.solution?.assassin}.`;
+        this.recordTimelineEvent(game, {
+          type: 'GAME_END',
+          playerId: player.id,
+          description: msg
+        });
 
-      { const { seq, timestamp } = this.pushSystemMessage(game, msg); if (this.onSystemEvent) { this.onSystemEvent(game.id, msg, 'system', game.roundNumber, seq, timestamp); } }
-      this.emitStateChange(game.id, game.state);
-    } else {
-      player.accusationCooldown = 2;
-      player.accusedThisRound = true;
+        this.pushSystemMessage(game, msg);
 
-      const msg = `L'acusació d'en ${player.nickname} ha estat incorrecta. Haurà d'esperar 2 rondes.`;
-      this.recordTimelineEvent(game, {
-        type: 'ACCUSATION',
-        playerId: player.id,
-        success: false,
-        description: msg
-      });
+      } else {
+        player.accusationCooldown = 2;
+        player.accusedThisRound = true;
 
-      { const { seq, timestamp } = this.pushSystemMessage(game, msg); if (this.onSystemEvent) { this.onSystemEvent(game.id, msg, 'system', game.roundNumber, seq, timestamp); } }
-    }
+        const msg = `L'acusació d'en ${player.nickname} ha estat incorrecta. Haurà d'esperar 2 rondes.`;
+        this.recordTimelineEvent(game, {
+          type: 'ACCUSATION',
+          playerId: player.id,
+          success: false,
+          description: msg
+        });
 
-    game.updatedAt = nowIso();
-    this.store.save(game);
+        this.pushSystemMessage(game, msg);
+      }
 
-    await this.nextTurn(gameId);
+      game.updatedAt = nowIso();
+      this.advanceTurn(game);
+      await this.commitAndEmit(game, previousSequenceId, previousState);
 
-    return { game, success: isCorrect };
+      return { game, success: isCorrect };
+    });
   }
 
-  public removePlayer(gameId: string, playerId: string): Game {
-    const game = this.getGameOrThrow(gameId);
-    game.players = game.players.filter(p => p.id !== playerId);
-    game.updatedAt = nowIso();
-    this.store.save(game);
-    return game;
+  public async removePlayer(gameId: string, playerId: string): Promise<Game> {
+    return this.store.withGame(gameId, async () => {
+      const game = await this.getGameOrThrow(gameId);
+      if (game.state === GameStates.GENERATING) throw new HttpError(409, 'No es poden eliminar participants durant la generació.');
+      game.players = game.players.filter(p => p.id !== playerId);
+      game.updatedAt = nowIso();
+      await this.store.save(game);
+      return game;
+    });
   }
 
-  public async nextTurn(gameId: string): Promise<void> {
-    const game = this.getGameOrThrow(gameId);
-    if (game.state === GameStates.FINISHED) return;
+  public async nextTurn(gameId: string, expectedRound?: number, expectedPlayerId?: string): Promise<void> {
+    return this.store.withGame(gameId, async () => {
+      const game = await this.getGameOrThrow(gameId);
+      if (game.state !== GameStates.PLAYING || (expectedRound !== undefined && game.roundNumber !== expectedRound) ||
+          (expectedPlayerId !== undefined && !game.players.some(player => player.id === expectedPlayerId && player.askedThisRound))) return;
+      const previousSequenceId = game.nextSequenceId;
+      const previousState = game.state;
+      this.advanceTurn(game);
+      await this.commitAndEmit(game, previousSequenceId, previousState);
+    });
+  }
 
+  private advanceTurn(game: Game): void {
+    if (game.state !== GameStates.PLAYING) return;
     const realPlayers = game.players.filter(p => p.type === 'real');
     const allPlayersActed = realPlayers.every((p) => p.askedThisRound || p.accusedThisRound || p.isEliminated);
 
     if (allPlayersActed) {
       this.advanceRound(game);
-      this.store.save(game);
     } else {
       let nextIndex = game.currentTurnIndex;
       let count = 0;
@@ -494,7 +535,6 @@ export class GameEngine {
     }
 
     game.updatedAt = nowIso();
-    this.store.save(game);
   }
 
   private getCluePublications(game: Game): Map<string, ChatMessage> {
@@ -527,23 +567,27 @@ export class GameEngine {
     ));
   }
 
-  public publishClue(gameId: string, clueId: string): void {
-    const game = this.store.getById(gameId);
-    if (!game) throw new HttpError(404, 'Partida no trobada.');
-    const clue = game.clues.find(entry => entry.id === clueId);
-    if (!clue) throw new HttpError(404, 'Pista no trobada en aquesta partida.');
-    if (this.getCluePublications(game).has(clueId)) return;
-    if (game.state !== GameStates.PLAYING) {
-      throw new HttpError(409, 'Només es poden enviar pistes quan la partida està en curs.');
-    }
-    this.publishClues(game, [clue]);
+  public async publishClue(gameId: string, clueId: string): Promise<void> {
+    return this.store.withGame(gameId, async () => {
+      const game = await this.store.getById(gameId);
+      if (!game) throw new HttpError(404, 'Partida no trobada.');
+      const clue = game.clues.find(entry => entry.id === clueId);
+      if (!clue) throw new HttpError(404, 'Pista no trobada en aquesta partida.');
+      if (this.getCluePublications(game).has(clueId)) return;
+      if (game.state !== GameStates.PLAYING) {
+        throw new HttpError(409, 'Només es poden enviar pistes quan la partida està en curs.');
+      }
+      const previousSequenceId = game.nextSequenceId;
+      this.publishClues(game, [clue]);
+      await this.commitAndEmit(game, previousSequenceId, game.state);
+    });
   }
 
   private publishClues(game: Game, clues: Clue[]): void {
     if (!clues.length) return;
-    const messages = clues.map(clue => {
+    for (const clue of clues) {
       const text = clue.text || 'Pista no disponible temporalment';
-      const { seq, timestamp } = this.pushSystemMessage(game, text, 'clue', clue.id);
+      this.pushSystemMessage(game, text, 'clue', clue.id);
       this.recordTimelineEvent(game, {
         type: 'CLUE',
         roundNumber: game.roundNumber,
@@ -551,64 +595,63 @@ export class GameEngine {
         isTrue: clue.isTrue,
         description: `Pista revelada: ${text}`
       });
-      return { text, seq, timestamp };
-    });
-    game.updatedAt = nowIso();
-    this.store.save(game);
-    for (const { text, seq, timestamp } of messages) {
-      this.onSystemEvent?.(game.id, text, 'clue', game.roundNumber, seq, timestamp);
     }
+    game.updatedAt = nowIso();
   }
 
-  public updateDifficulty(gameId: string, difficulty: Difficulty): Game {
-    const game = this.getGameOrThrow(gameId);
-    if (game.state !== 'LOBBY') {
-       throw new Error("Només es pot canviar la dificultat a la sala d'espera");
-    }
+  public async updateDifficulty(gameId: string, difficulty: Difficulty): Promise<Game> {
+    return this.store.withGame(gameId, async () => {
+      const game = await this.getGameOrThrow(gameId);
+      if (game.state !== 'LOBBY') {
+         throw new Error("Només es pot canviar la dificultat a la sala d'espera");
+      }
 
-    game.difficulty = difficulty;
-    game.updatedAt = nowIso();
+      game.difficulty = difficulty;
+      game.updatedAt = nowIso();
 
-    this.recordTimelineEvent(game, {
-      type: 'DIFFICULTY_CHANGED',
-      description: `S'ha canviat la dificultat a: ${difficulty}`
+      this.recordTimelineEvent(game, {
+        type: 'DIFFICULTY_CHANGED',
+        description: `S'ha canviat la dificultat a: ${difficulty}`
+      });
+
+      await this.store.save(game);
+      return game;
     });
-
-    this.store.save(game);
-    return game;
   }
 
-  public updateLobbySettings(gameId: string, settings: { maxRounds?: number, difficulty?: Difficulty, generationModel?: GenerationModel }): Game {
-    const game = this.getGameOrThrow(gameId);
-    if (game.state !== "LOBBY") {
-       throw new HttpError(409, "Només es poden canviar els ajustos a la sala d’espera.");
-    }
-
-    if (settings.maxRounds !== undefined) {
-      if (!Number.isInteger(settings.maxRounds) || settings.maxRounds < 1) {
-        throw new Error("El nombre de rondes ha de ser un enter major o igual a 1");
+  public async updateLobbySettings(gameId: string, settings: { maxRounds?: number, difficulty?: Difficulty, generationModel?: GenerationModel }): Promise<Game> {
+    return this.store.withGame(gameId, async () => {
+      const game = await this.getGameOrThrow(gameId);
+      if (game.state !== "LOBBY") {
+         throw new HttpError(409, "Només es poden canviar els ajustos a la sala d’espera.");
       }
-      game.maxRounds = settings.maxRounds;
-    }
 
-    if (settings.difficulty !== undefined) {
-      const oldDifficulty = game.difficulty;
-      game.difficulty = settings.difficulty;
-      if (oldDifficulty !== settings.difficulty) {
-        this.recordTimelineEvent(game, {
-          type: "DIFFICULTY_CHANGED",
-          description: `Su0027ha canviat la dificultat a: ${settings.difficulty}`
-        });
+      if (settings.maxRounds !== undefined) {
+        if (!Number.isInteger(settings.maxRounds) || settings.maxRounds < 1) {
+          throw new Error("El nombre de rondes ha de ser un enter major o igual a 1");
+        }
+        game.maxRounds = settings.maxRounds;
       }
-    }
 
-    if (settings.generationModel !== undefined) {
-      game.generationModel = settings.generationModel;
-    }
+      if (settings.difficulty !== undefined) {
+        const oldDifficulty = game.difficulty;
+        game.difficulty = settings.difficulty;
+        if (oldDifficulty !== settings.difficulty) {
+          this.recordTimelineEvent(game, {
+            type: "DIFFICULTY_CHANGED",
+            description: `Su0027ha canviat la dificultat a: ${settings.difficulty}`
+          });
+        }
+      }
 
-    game.updatedAt = nowIso();
-    this.store.save(game);
-    return game;
+      if (settings.generationModel !== undefined) {
+        game.generationModel = settings.generationModel;
+      }
+
+      game.updatedAt = nowIso();
+      await this.store.save(game);
+      return game;
+    });
   }
 
   public getOptions(gameId: string): { weapons: string[], locations: string[] } {
@@ -618,8 +661,8 @@ export class GameEngine {
     };
   }
 
-  public getParticipants(gameId: string): PublicPlayerView[] {
-    const game = this.getGameOrThrow(gameId);
+  public async getParticipants(gameId: string): Promise<PublicPlayerView[]> {
+    const game = await this.getGameOrThrow(gameId);
     return game.players.map(p => ({
       id: p.id,
       code: p.code || this.makeCode(p.nickname, p.id, 6),
@@ -649,8 +692,8 @@ export class GameEngine {
     return newArray;
   }
 
-  private getGameOrThrow(gameId: string): Game {
-    const game = this.store.getById(gameId);
+  private async getGameOrThrow(gameId: string): Promise<Game> {
+    const game = await this.store.getById(gameId);
     if (!game) {
       throw new Error('Partida no trobada');
     }
@@ -684,8 +727,8 @@ export class GameEngine {
     }
   }
 
-  public getDebugData(gameId: string): DebugData {
-    const game = this.getGameOrThrow(gameId);
+  public async getDebugData(gameId: string): Promise<DebugData> {
+    const game = await this.getGameOrThrow(gameId);
     const publications = this.getCluePublications(game);
     return {
       game,
@@ -709,8 +752,8 @@ export class GameEngine {
     };
   }
 
-  public getTimeline(gameId: string): TimelineEvent[] {
-    const game = this.getGameOrThrow(gameId);
+  public async getTimeline(gameId: string): Promise<TimelineEvent[]> {
+    const game = await this.getGameOrThrow(gameId);
     return [...game.timeline].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   }
 
@@ -746,13 +789,17 @@ export class GameEngine {
   }
 
   public async forceNextRound(gameId: string): Promise<Game> {
-    const game = this.getGameOrThrow(gameId);
-    if (game.state !== GameStates.PLAYING) {
-      throw new Error('Només es pot forçar la ronda si la partida està en curs');
-    }
-    this.advanceRound(game);
-    this.store.save(game);
-    return game;
+    return this.store.withGame(gameId, async () => {
+      const game = await this.getGameOrThrow(gameId);
+      if (game.state !== GameStates.PLAYING) {
+        throw new Error('Només es pot forçar la ronda si la partida està en curs');
+      }
+      const previousSequenceId = game.nextSequenceId;
+      const previousState = game.state;
+      this.advanceRound(game);
+      await this.commitAndEmit(game, previousSequenceId, previousState);
+      return game;
+    });
   }
 
   private advanceRound(game: Game): void {
@@ -767,8 +814,8 @@ export class GameEngine {
         description: msg
       });
 
-      { const { seq, timestamp } = this.pushSystemMessage(game, msg); if (this.onSystemEvent) { this.onSystemEvent(game.id, msg, 'system', game.roundNumber, seq, timestamp); } }
-      this.emitStateChange(game.id, game.state);
+      this.pushSystemMessage(game, msg);
+
       return;
     }
 
@@ -783,7 +830,7 @@ export class GameEngine {
       description: `Ronda ${game.roundNumber} iniciada`
     });
 
-    { const { seq, timestamp } = this.pushSystemMessage(game, msg); if (this.onSystemEvent) { this.onSystemEvent(game.id, msg, 'system', game.roundNumber, seq, timestamp); } }
+    this.pushSystemMessage(game, msg);
 
     this.revealCluesForRound(game, game.roundNumber);
 
@@ -798,7 +845,6 @@ export class GameEngine {
     const firstRealPlayerIndex = game.players.findIndex(p => p.type === 'real');
     game.currentTurnIndex = firstRealPlayerIndex >= 0 ? firstRealPlayerIndex : 0;
     game.updatedAt = nowIso();
-    this.store.save(game);
   }
 
 
@@ -806,8 +852,12 @@ export class GameEngine {
     return this.orchestrator;
   }
 
-  public getGameStateInfo(gameId: string): any {
-    const game = this.getGameOrThrow(gameId);
+  public async getGameStateInfo(gameId: string): Promise<any> {
+    const game = await this.getGameOrThrow(gameId);
+    return this.stateInfo(game);
+  }
+
+  private stateInfo(game: Game) {
     return {
       gameId: game.id,
       state: game.state,
@@ -830,8 +880,8 @@ export class GameEngine {
     };
   }
 
-  public getSolution(gameId: string): GameSolution | { message: string } {
-    const game = this.getGameOrThrow(gameId);
+  public async getSolution(gameId: string): Promise<GameSolution | { message: string }> {
+    const game = await this.getGameOrThrow(gameId);
     if (!game.solution) {
       return { message: 'La solució encara no està disponible' };
     }
@@ -839,8 +889,8 @@ export class GameEngine {
     return game.solution;
   }
 
-  public getCluesForRound(gameId: string, roundNumber: number): AIServiceClue[] {
-    const game = this.getGameOrThrow(gameId);
+  public async getCluesForRound(gameId: string, roundNumber: number): Promise<AIServiceClue[]> {
+    const game = await this.getGameOrThrow(gameId);
     return game.clues
       .filter(c => c.roundNumber === roundNumber)
       .map(c => ({
@@ -849,15 +899,15 @@ export class GameEngine {
         isTrue: c.isTrue
       }));
   }
-  public listAllGames(): Game[] { return this.store.list(); }
+  public async listAllGames(): Promise<Game[]> { return await this.store.list(); }
 
-  public getQuestionHistory(gameId: string): Question[] {
-    const game = this.getGameOrThrow(gameId);
+  public async getQuestionHistory(gameId: string): Promise<Question[]> {
+    const game = await this.getGameOrThrow(gameId);
     return game.questionHistory;
   }
 
-  public getPlayerSecret(gameId: string, playerId: string): string {
-    const game = this.getGameOrThrow(gameId);
+  public async getPlayerSecret(gameId: string, playerId: string): Promise<string> {
+    const game = await this.getGameOrThrow(gameId);
     const player = this.getPlayerOrThrow(game, playerId);
     const character = game.characters.find(c => c.id === player.characterId);
     if (!character) {
@@ -866,56 +916,62 @@ export class GameEngine {
     return character.secret;
   }
 
-  public getIntro(gameId: string): string | null {
-    const game = this.getGameOrThrow(gameId);
+  public async getIntro(gameId: string): Promise<string | null> {
+    const game = await this.getGameOrThrow(gameId);
     return game.introNarrative;
   }
 
-  public logTimelineEvent(gameId: string, type: string, description: string): void {
-    const game = this.getGameOrThrow(gameId);
-    this.recordTimelineEvent(game, {
-      type: type as any,
-      description
+  public async logTimelineEvent(gameId: string, type: string, description: string): Promise<void> {
+    return this.store.withGame(gameId, async () => {
+      const game = await this.getGameOrThrow(gameId);
+      this.recordTimelineEvent(game, {
+        type: type as any,
+        description
+      });
+      await this.store.save(game);
     });
-    this.store.save(game);
   }
 
-  public deleteAllGames(): void {
-    this.orchestrator.cancelAll();
-    this.store.clear();
+  public async deleteAllGames(): Promise<void> {
+    return this.store.withAll(async () => {
+      this.orchestrator.cancelAll();
+      await this.store.clear();
+    });
   }
 
-  public resetGame(gameId: string): Game {
-    this.orchestrator.cancel(gameId);
-    const game = this.getGameOrThrow(gameId);
-    game.state = GameStates.LOBBY;
-    game.players = [];
-    game.characters = [];
-    game.clues = [];
-    game.turns = [];
-    game.chatHistory = [];
-    game.questionHistory = [];
-    game.timeline = [];
-    game.murder = null;
-    game.introNarrative = null;
-    game.solution = null;
-    game.winnerPlayerId = null;
-    game.winnerType = null;
-    game.roundNumber = 1;
-    game.currentTurnIndex = 0;
-    game.tensionLevel = 0;
-    game.nextSequenceId = 1;
-    game.updatedAt = nowIso();
-    game.generationCheckpoint = undefined;
-    game.generationPhase = GenerationPhases.IDLE;
-    game.generationError = undefined;
+  public async resetGame(gameId: string): Promise<Game> {
+    return this.store.withGame(gameId, async () => {
+      this.orchestrator.cancel(gameId);
+      const game = await this.getGameOrThrow(gameId);
+      game.state = GameStates.LOBBY;
+      game.players = [];
+      game.characters = [];
+      game.clues = [];
+      game.turns = [];
+      game.chatHistory = [];
+      game.questionHistory = [];
+      game.timeline = [];
+      game.murder = null;
+      game.introNarrative = null;
+      game.solution = null;
+      game.winnerPlayerId = null;
+      game.winnerType = null;
+      game.roundNumber = 1;
+      game.currentTurnIndex = 0;
+      game.tensionLevel = 0;
+      game.nextSequenceId = 1;
+      game.updatedAt = nowIso();
+      game.generationCheckpoint = undefined;
+      game.generationPhase = GenerationPhases.IDLE;
+      game.generationError = undefined;
 
-    this.store.save(game);
-    this.emitStateChange(gameId, game.state);
-    return game;
+      await this.store.save(game);
+      this.emitStateChange(game);
+      return game;
+    });
   }
 
-  public deletePlayer(gameId: string, playerId: string): Game {
-    return this.removePlayer(gameId, playerId);
+  public async deletePlayer(gameId: string, playerId: string): Promise<Game> {
+    return await this.removePlayer(gameId, playerId);
   }
 }

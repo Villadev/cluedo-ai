@@ -13,41 +13,7 @@ import { telemetryService } from '../services/telemetry.service.js';
 import type { AIServiceCharacter, CaseFact, FullCase } from '../types/game.types.js';
 
 import { gameFor, memoryStore } from './fixtures/generation-game.js';
-const jsonLine = (text: string, prefix: string) => JSON.parse(text.split(prefix)[1]!.split('\n')[0]!);
-interface Call { model: string; messages: { content: string }[]; max_completion_tokens?: number; max_tokens?: number; temperature?: number; frequency_penalty?: number; reasoning_effort?: string; response_format?: { type: string; json_schema?: { strict: boolean } } }
-function fixture(names: string[], options: { failRound?: number; reviewFailures?: number; omitProfileOnce?: boolean } = {}) {
-  const calls: Call[] = [];
-  const kinds: string[] = [];
-  let reviews = 0, omitted = false;
-  const transport = mock.method(openaiClient.chat.completions, 'create', async (call: Call) => {
-    calls.push(structuredClone(call));
-    const prompt = call.messages[1]!.content;
-    let kind: string, result: unknown;
-    if (prompt.startsWith('Proposa un nom')) {
-      kind = 'victim'; result = { name: 'Aina Rovira' };
-    } else if (prompt.startsWith('Crea exactament')) {
-      kind = 'basic'; result = { characters: names.map(name => ({ name, profession: `Ofici de ${name}`, possibleMotive: `Un deute de ${name} amb la víctima.` })) };
-    } else if (prompt.startsWith('Redacta en català')) {
-      kind = 'profile';
-      const selected = jsonLine(prompt, 'FITXES A REDACTAR: ') as { name: string }[];
-      const chars = selected.map(c => ({ name: c.name, description: `Una persona del poble: ${c.name}.`, personality: 'Observadora i reservada.' }));
-      if (options.omitProfileOnce && !omitted) { chars.pop(); omitted = true; }
-      result = { characters: chars };
-    } else if (prompt.startsWith('Genera la introducció')) {
-      kind = 'narratives'; result = { introductionNarrative: 'Una mort inesperada ha trasbalsat el poble. Tothom amaga alguna cosa i caldrà contrastar cada declaració amb molta atenció.', solutionNarrative: 'La investigació reconstrueix els moviments i els deutes. La solució del cas es basa en les contradiccions verificades.' };
-    } else if (prompt.startsWith('Redacta les pistes')) {
-      const round = Number(prompt.match(/ronda (\d+)/)![1]); kind = `round${round}`;
-      if (options.failRound === round) { kinds.push(kind); throw Object.assign(new Error('Mock unavailable'), { status: 401 }); }
-      const facts = jsonLine(prompt, 'FETS AUTORITZATS D’AQUESTA RONDA: ') as { id: string; text: string }[];
-      result = { clues: facts.map(f => ({ factId: f.id, text: f.text })) };
-    } else if (prompt.startsWith('Audita aquest')) {
-      kind = 'review'; result = { issues: reviews++ < (options.reviewFailures || 0) ? [{ area: 'clues', reason: 'Cal aclarir la connexió de les pistes amb la solució.' }] : [] };
-    } else throw new Error(`Unexpected request: ${prompt.slice(0, 60)}`);
-    kinds.push(kind);
-    return { choices: [{ message: { content: JSON.stringify(result) }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 } };
-  });
-  return { calls, kinds, restore: () => transport.mock.restore() };
-}
+import { fixture, jsonLine, type Call } from './fixtures/openai-fixture.js';
 
 for (const count of [3, 8, 12, 15]) test(`full generation assigns ${count} complete characters with strict Luna contracts`, async () => {
   telemetryService.clear();
@@ -55,7 +21,7 @@ for (const count of [3, 8, 12, 15]) test(`full generation assigns ${count} compl
   const f = fixture(game.players.map(p => p.nickname));
   try {
     await new CaseOrchestratorService(ai, store).generateCase(game.id, 'hard', 3);
-    const final = store.getById(game.id)!;
+    const final = (await store.getById(game.id))!;
     assert.equal(final.state, 'PLAYER_INFO');
     assert.equal(final.characters.length, count);
     assert.equal(final.characters.filter(c => c.isAssassin).length, 1);
@@ -102,18 +68,19 @@ test('a lobby model change invalidates checkpoints and uses the selected model f
   const f = fixture(game.players.map(player => player.nickname), { failRound: 2 });
   await new CaseOrchestratorService(ai, store).generateCase(game.id, 'hard', 3);
   f.restore();
-  assert.ok(store.getById(game.id)?.generationCheckpoint);
+  assert.ok((await store.getById(game.id))?.generationCheckpoint);
   assert.ok(f.calls.every(call => call.model === 'gpt-6-luna'));
 
   const engine = new GameEngine(store, ai);
-  engine.updateLobbySettings(game.id, { generationModel: 'gpt-6.2-sol' });
-  assert.equal(engine.getPublicState(game.id).generationModel, 'gpt-6.2-sol');
-  store.save({ ...store.getById(game.id)!, state: 'GENERATING' });
+  await engine.updateLobbySettings(game.id, { generationModel: 'gpt-6.2-sol' });
+  assert.equal((await engine.getPublicState(game.id)).generationModel, 'gpt-6.2-sol');
+  const restarting = (await store.getById(game.id))!;
+  restarting.state = 'GENERATING'; await store.save(restarting);
 
   const retry = fixture(game.players.map(player => player.nickname));
   try {
     await engine.getOrchestrator().generateCase(game.id, 'hard', 3);
-    assert.equal(store.getById(game.id)?.state, 'PLAYER_INFO');
+    assert.equal((await store.getById(game.id))?.state, 'PLAYER_INFO');
     assert.ok(retry.kinds.includes('basic'));
     assert.ok(retry.kinds.includes('review'));
     assert.ok(retry.calls.every(call => call.model === 'gpt-6.2-sol' && call.reasoning_effort === 'low'));
@@ -125,7 +92,7 @@ test('missing profile is rejected and retried, never replaced with a generic cha
   const game = gameFor(3), store = memoryStore(game), f = fixture(game.players.map(p => p.nickname), { omitProfileOnce: true });
   try {
     await new CaseOrchestratorService(new AIService(), store).generateCase(game.id, 'hard', 3);
-    assert.equal(store.getById(game.id)!.state, 'PLAYER_INFO');
+    assert.equal((await store.getById(game.id))!.state, 'PLAYER_INFO');
     assert.equal(f.kinds.filter(k => k === 'profile').length, 2);
     assert.ok(f.calls.some(c => c.messages[1]!.content.includes('La resposta anterior no és vàlida')));
   } finally { f.restore(); }
@@ -136,19 +103,19 @@ test('failed round resumes from persistent checkpoints on a new orchestrator', a
   let f = fixture(game.players.map(p => p.nickname), { failRound: 2 });
   await new CaseOrchestratorService(new AIService(), store).generateCase(game.id, 'hard', 3);
   f.restore();
-  const failed = store.getById(game.id)!;
+  const failed = (await store.getById(game.id))!;
   assert.equal(failed.state, 'LOBBY');
   assert.ok(failed.generationCheckpoint?.steps.clues_round_v2_1);
   assert.equal(failed.generationCheckpoint?.steps.clues_round_v2_2, undefined);
   const seed = structuredClone(failed.solution);
   assert.equal(seed?.victimName, 'Aina Rovira');
-  failed.state = 'GENERATING'; store.save(failed);
+  failed.state = 'GENERATING'; await store.save(failed);
   f = fixture(game.players.map(p => p.nickname));
   try {
     await new CaseOrchestratorService(new AIService(), store).generateCase(game.id, 'hard', 3);
     assert.deepEqual(f.kinds, ['round2', 'round3', 'review']);
-    assert.equal(store.getById(game.id)!.solution!.assassin, seed!.assassin);
-    assert.equal(store.getById(game.id)!.solution!.victimName, seed!.victimName);
+    assert.equal((await store.getById(game.id))!.solution!.assassin, seed!.assassin);
+    assert.equal((await store.getById(game.id))!.solution!.victimName, seed!.victimName);
   } finally { f.restore(); }
 });
 
@@ -156,7 +123,7 @@ test('semantic audit regenerates only clues once and forwards repair feedback', 
   const game = gameFor(8), store = memoryStore(game), f = fixture(game.players.map(p => p.nickname), { reviewFailures: 1 });
   try {
     await new CaseOrchestratorService(new AIService(), store).generateCase(game.id, 'hard', 3);
-    assert.equal(store.getById(game.id)!.state, 'PLAYER_INFO');
+    assert.equal((await store.getById(game.id))!.state, 'PLAYER_INFO');
     assert.deepEqual(f.kinds, ['victim', 'basic', 'profile', 'profile', 'narratives',
       'round1', 'round2', 'round3', 'review', 'round1', 'round2', 'round3', 'review']);
     const repairedPrompt = f.calls.filter(call => call.messages[1]!.content.startsWith('Redacta les pistes de la ronda 1')).at(-1);
@@ -170,7 +137,7 @@ test('repeated audit failure never publishes an incoherent case', async () => {
   const game = gameFor(3), store = memoryStore(game), f = fixture(game.players.map(p => p.nickname), { reviewFailures: 5 });
   try {
     await new CaseOrchestratorService(new AIService(), store).generateCase(game.id, 'hard', 3);
-    const final = store.getById(game.id)!;
+    const final = (await store.getById(game.id))!;
     assert.equal(final.state, 'LOBBY'); assert.equal(final.generationPhase, 'FAILED');
     assert.equal(f.kinds.filter(k => k === 'review').length, 3);
     assert.equal(final.generationCheckpoint?.steps.case_review_v2, undefined);
@@ -182,16 +149,16 @@ test('changing roster invalidates saved generation and prevents stale assignment
   const game = gameFor(3), store = memoryStore(game);
   let f = fixture(game.players.map(p => p.nickname), { failRound: 2 });
   await new CaseOrchestratorService(new AIService(), store).generateCase(game.id, 'hard', 3); f.restore();
-  const changed = store.getById(game.id)!; changed.players[0]!.nickname = 'Nou participant'; changed.state = 'GENERATING'; store.save(changed);
+  const changed = (await store.getById(game.id))!; changed.players[0]!.nickname = 'Nou participant'; changed.state = 'GENERATING'; await store.save(changed);
   f = fixture(changed.players.map(p => p.nickname));
   try {
     await new CaseOrchestratorService(new AIService(), store).generateCase(game.id, 'hard', 3);
     assert.ok(f.kinds.includes('basic'));
-    assert.ok(store.getById(game.id)!.characters.some(c => c.name === 'Nou participant'));
+    assert.ok((await store.getById(game.id))!.characters.some(c => c.name === 'Nou participant'));
   } finally { f.restore(); }
 });
 
-test('seed belongs to the backend and validates unique participant names', () => {
+test('seed belongs to the backend and validates unique participant names', async () => {
   const names = ['Joan', 'Maria', 'Pere'];
   for (let i = 0; i < 30; i++) {
     const seed = createCaseSeed(names);
@@ -211,7 +178,7 @@ test('victim name is generated in Catalan from the case location', async () => {
   } finally { f.restore(); }
 });
 
-test('new case seeds vary every core fact across three recent cases', () => {
+test('new case seeds vary every core fact across three recent cases', async () => {
   const names = ['Joan', 'Maria', 'Pere'];
   const recent = [createCaseSeed(names)];
   for (let i = 0; i < 3; i++) {
@@ -226,7 +193,7 @@ test('new case seeds vary every core fact across three recent cases', () => {
   }
 });
 
-test('plan validates witnesses and times while keeping disputed alibis unverified', () => {
+test('plan validates witnesses and times while keeping disputed alibis unverified', async () => {
   const seed = { assassin: 'Joan', location: 'Font', crimeWindow: { start: '21:00', end: '21:30' } };
   const names = ['Joan', 'Maria', 'Pere'];
   const characters = names.map((name, i) => ({
@@ -277,7 +244,7 @@ test('reset cancels stale work and allows an immediate new generation', async ()
   const old = orchestrator.generateCase(game.id, 'hard', 3);
   await entered;
   orchestrator.cancel(game.id);
-  const reset = gameFor(3); store.save(reset);
+  const reset = (await store.getById(game.id))!; Object.assign(reset, gameFor(3), { generationCheckpoint: undefined }); await store.save(reset);
   basic.mock.restore();
   victim.mock.restore();
   const f = fixture(game.players.map(p => p.nickname));
@@ -287,7 +254,7 @@ test('reset cancels stale work and allows an immediate new generation', async ()
     await old;
     assert.equal(orchestrator.isGenerating(game.id), true);
     await fresh;
-    assert.equal(store.getById(game.id)!.state, 'PLAYER_INFO');
+    assert.equal((await store.getById(game.id))!.state, 'PLAYER_INFO');
     assert.equal(orchestrator.isGenerating(game.id), false);
   } finally { f.restore(); }
 });
