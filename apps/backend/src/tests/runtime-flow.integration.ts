@@ -65,7 +65,13 @@ test('REST + Socket.IO runtime: create, concurrency, recovery, clues, question, 
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
     const sockets: Socket[] = [];
-    assert.equal((await fetch(base + '/health')).status, 200);
+    const liveness = await fetch(base + '/health/live');
+    assert.equal(liveness.status, 200);
+    assert.equal(liveness.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await liveness.json(), { success: true, data: { status: 'ok' } });
+    const readiness = await fetch(base + '/health');
+    assert.equal(readiness.status, 200);
+    assert.deepEqual(await readiness.json(), { success: true, data: { status: 'ok' } });
     async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
       const response = await fetch(base + '/game' + path, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
       const result = await response.json() as { success: boolean; data: T; error?: string };
