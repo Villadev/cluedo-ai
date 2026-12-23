@@ -2,6 +2,10 @@
 
 Cluedo AI is a multiplayer narrative mystery game. An AI narrator creates and narrates a fictional investigation; players must deduce the culprit, weapon and crime location. The master supervises the game from a separate UI.
 
+## Commercial product direction (planned, not implemented)
+
+See [ROADMAP.md](ROADMAP.md) for the approved commercial vision, ordered phases, stable task IDs, dependencies and live progress. Do not treat roadmap targets as existing functionality. The initial release prioritizes free adoption and no platform-funded user inference. It targets Master authentication (one active game per Master), anonymous/temporary participants, game isolation and deletion after completion/abandonment with minimal aggregate statistics, an Owner SPA through protected backend APIs, Catalan/Spanish/English localization, a town-based automatic creation wizard and a public website. ChatGPT plan usage is the final feasibility/integration phase and is not guaranteed. Monetization and advanced personalization are deferred until after adoption. Consult and update the roadmap as part of each applicable PR (see AGENTS.md).
+
 ## Workspace
 
 This is a pnpm monorepo with packages under `apps/*`:
@@ -38,4 +42,4 @@ Case generation supports a per-game selection of `gpt-6-luna` or `gpt-6.2-sol`, 
 
 ## Development
 
-See [AGENTS.md](AGENTS.md) for engineering standards and Git workflow and [README.md](README.md) for local setup and validation. All user-facing content is Catalan; source identifiers are English. Confirm current behavior in the source before modifying any rule.
+See [AGENTS.md](AGENTS.md) for engineering standards and Git workflow and [README.md](README.md) for local setup and validation. User-facing content currently defaults to Catalan; new work must be localization-ready, with Catalan, Spanish and English planned in the I18N epic. Source identifiers are English. Confirm current behavior in the source before modifying any rule.
