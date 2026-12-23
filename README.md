@@ -1,6 +1,6 @@
 # Cluedo AI
 
-A real-time multiplayer narrative mystery game with AI-generated cases and a human master control center. Player-facing content is in Catalan.
+A real-time multiplayer narrative mystery game with AI-generated cases and a human master control center. Player-facing content currently defaults to Catalan; Catalan, Spanish and English are planned in the commercial roadmap.
 
 ## Stack and workspace
 
@@ -62,6 +62,8 @@ The root `docker-compose.yml` is a local reference for the three services. Suppl
 Each service has an app-specific Dockerfile using the repository root as the build context. Frontend containers serve the built Angular applications through Nginx. Configure each deployment's backend URL, CORS origins, port, secure OpenAI credentials and durable database path. The current backend environment defaults include Render frontend domains; confirm live service settings with the deployment provider instead of assuming the defaults.
 
 ## Project documentation
+
+- [ROADMAP.md](ROADMAP.md): commercial product direction, epics, tasks, dependencies and progress tracking (update the relevant tasks and percentages in development PRs).
 
 - [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md): architecture, state machine and game rules.
 - [AGENTS.md](AGENTS.md): engineering conventions and mandatory Git/PR workflow.
