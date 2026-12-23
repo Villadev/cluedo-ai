@@ -85,6 +85,12 @@ export class GameController {
     res.status(200).json(successResponse(await gameEngine.getPublicState(game.id)));
   }
 
+  public async cancelGeneration(req: Request, res: Response): Promise<void> {
+    const gameId = this.getGameId(req);
+    await gameEngine.cancelGeneration(gameId);
+    res.status(200).json(successResponse(await gameEngine.getPublicState(gameId)));
+  }
+
   public async playGame(req: Request, res: Response): Promise<void> {
     const gameId = this.getGameId(req);
     const game = await gameEngine.playGame(gameId);

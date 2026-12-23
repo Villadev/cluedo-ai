@@ -190,7 +190,7 @@ export class GameEngine {
       const game = await this.getGameOrThrow(gameId);
 
       if (game.state !== GameStates.LOBBY && !(game.state === GameStates.GENERATING && !this.orchestrator.isGenerating(gameId))) {
-        throw new Error("La partida ja ha començat.");
+        throw new HttpError(409, "La partida ja ha començat o està en cua de generació.");
       }
 
       if (game.players.length < 2) {
@@ -224,19 +224,46 @@ export class GameEngine {
         }
       }
 
-      game.state = GameStates.GENERATING;
-      game.generationPhase = GenerationPhases.SKELETON;
-      game.generationStepStartedAt = Date.now();
-      game.generationAttempts = 1;
-      game.generationError = undefined;
-      await this.store.save(game);
+      const reservation = this.orchestrator.reserveGeneration(gameId);
+      try {
+        game.state = GameStates.GENERATING;
+        game.generationPhase = GenerationPhases.QUEUED;
+        game.generationStepStartedAt = Date.now();
+        game.generationAttempts = 0;
+        game.generationError = undefined;
+        await this.store.save(game);
+      } catch (error) {
+        reservation.cancel();
+        throw error;
+      }
+
+      // Dispatch only once durable state has been committed; never hold the game lock during AI work.
+      void reservation.start(game.difficulty, game.maxRounds).catch(err => {
+        console.error("[GAME ENGINE] Async generation error:", err);
+      });
       this.emitStateChange(game);
 
-      // Generation is async
-      this.orchestrator.generateCase(gameId, game.difficulty, game.maxRounds).catch(err => {
-          console.error("[GAME ENGINE] Async generation error:", err);
-      });
+      return game;
+    });
+  }
 
+  public async cancelGeneration(gameId: string): Promise<Game> {
+    return this.store.withGame(gameId, async () => {
+      const game = await this.getGameOrThrow(gameId);
+      if (game.state !== GameStates.GENERATING) {
+        throw new HttpError(409, 'La partida no està en generació.');
+      }
+      // Preserve the lobby, settings and completed checkpoints; abort only once
+      // the new state is durable, so a failed write cannot orphan a generation.
+      game.state = GameStates.LOBBY;
+      game.generationPhase = GenerationPhases.IDLE;
+      game.generationError = undefined;
+      game.generationStepStartedAt = undefined;
+      game.generationAttempts = undefined;
+      game.updatedAt = nowIso();
+      await this.store.save(game);
+      this.orchestrator.cancel(gameId);
+      this.emitStateChange(game);
       return game;
     });
   }
@@ -327,6 +354,7 @@ export class GameEngine {
       createdAt: game.createdAt,
       updatedAt: game.updatedAt,
       nextSequenceId: game.nextSequenceId,
+      generationActive: game.state === GameStates.GENERATING && this.orchestrator.isGenerating(game.id),
       generationPhase: game.generationPhase,
       generationStepStartedAt: game.generationStepStartedAt,
       generationAttempts: game.generationAttempts,
@@ -871,7 +899,9 @@ export class GameEngine {
       generationModel: game.generationModel ?? env.OPENAI_MODEL,
       winnerType: game.winnerType,
       result: this.getGameResult(game),
+      generationActive: game.state === GameStates.GENERATING && this.orchestrator.isGenerating(game.id),
       generationPhase: game.generationPhase,
+      generationAttempts: game.generationAttempts,
       generationError: game.generationError,
       playerStatus: game.players.filter(p => p.type === 'real').map(p => ({
         nickname: p.nickname,
@@ -934,14 +964,13 @@ export class GameEngine {
 
   public async deleteAllGames(): Promise<void> {
     return this.store.withAll(async () => {
-      this.orchestrator.cancelAll();
       await this.store.clear();
+      this.orchestrator.cancelAll();
     });
   }
 
   public async resetGame(gameId: string): Promise<Game> {
     return this.store.withGame(gameId, async () => {
-      this.orchestrator.cancel(gameId);
       const game = await this.getGameOrThrow(gameId);
       game.state = GameStates.LOBBY;
       game.players = [];
@@ -966,6 +995,7 @@ export class GameEngine {
       game.generationError = undefined;
 
       await this.store.save(game);
+      this.orchestrator.cancel(gameId);
       this.emitStateChange(game);
       return game;
     });

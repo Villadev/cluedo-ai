@@ -20,6 +20,7 @@ import { buildCaseFacts } from '../game/case-facts.js';
 import { buildCanonicalTimeline } from '../game/case-validation.js';
 import { createHash } from 'node:crypto';
 import { env } from '../config/env.js';
+import { GenerationQueue } from './generation-queue.service.js';
 
 const CLUE_STEP_PREFIX = 'clues_round_v2_';
 const CASE_REVIEW_STEP = 'case_review_v2';
@@ -31,20 +32,31 @@ class CaseReviewError extends Error {
 }
 
 export class CaseOrchestratorService {
-  private readonly active = new Map<string, AbortController>();
-  public isGenerating(gameId: string): boolean { return this.active.has(gameId); }
-  public cancel(gameId: string): void { this.active.get(gameId)?.abort(); this.active.delete(gameId); }
-  public cancelAll(): void { for (const gameId of this.active.keys()) this.cancel(gameId); }
+  private readonly queue = new GenerationQueue(env.GENERATION_MAX_CONCURRENT, env.GENERATION_MAX_QUEUED);
+  public isGenerating(gameId: string): boolean { return this.queue.has(gameId); }
+  public cancel(gameId: string): void { this.queue.cancel(gameId); }
+  public cancelAll(): void { this.queue.cancelAll(); }
+
+  public reserveGeneration(gameId: string) {
+    const reservation = this.queue.reserve(gameId);
+    return {
+      cancel: reservation.cancel,
+      start: (difficulty: Difficulty, maxRounds: number) => reservation.start(async signal => {
+        try {
+          await this.runGeneration(gameId, difficulty, maxRounds, signal, Date.now(), 0);
+        } catch (error) {
+          if (!signal.aborted) {
+            await this.handleFailure(gameId, signal, 'No s’ha pogut completar la generació. Torna a iniciar per reprendre-la.');
+            throw error;
+          }
+        }
+      })
+    };
+  }
 
   public async generateCase(gameId: string, difficulty: Difficulty, maxRounds: number): Promise<void> {
-    if (this.active.has(gameId)) return;
-    const controller = new AbortController();
-    this.active.set(gameId, controller);
-    try {
-      await this.runGeneration(gameId, difficulty, maxRounds, controller.signal, Date.now(), 0);
-    } catch (error) {
-      if (!controller.signal.aborted) throw error;
-    } finally { if (this.active.get(gameId) === controller) this.active.delete(gameId); }
+    if (this.isGenerating(gameId)) return;
+    await this.reserveGeneration(gameId).start(difficulty, maxRounds);
   }
 
   private readonly STEP_TIMEOUT_MS = env.GENERATION_STEP_TIMEOUT_MS;
@@ -82,8 +94,14 @@ export class CaseOrchestratorService {
       })).digest('hex');
       if (game.generationCheckpoint?.signature !== signature) {
         game.generationCheckpoint = { signature, steps: {} };
-        await this.store.save(game);
       }
+      if (repairAttempt === 0) {
+        game.generationPhase = GenerationPhases.SKELETON;
+        game.generationStepStartedAt = Date.now();
+        game.generationAttempts = 1;
+      }
+      await this.store.save(game);
+      if (repairAttempt === 0) this.onGameStateChange?.(gameId, this.getGameStateInfo(game));
       return game;
     });
     if (!game || externalSignal.aborted) return;
@@ -169,7 +187,7 @@ export class CaseOrchestratorService {
 
       for (let i = 0; i < characterChunks.length; i += this.CONCURRENCY) {
         const batch = characterChunks.slice(i, i + this.CONCURRENCY);
-        const results = await Promise.all(batch.map((chunk, batchIdx) => {
+        const results = await Promise.allSettled(batch.map((chunk, batchIdx) => {
           const index = i + batchIdx;
           return this.executeStep<Partial<AIServiceCharacter>[]>(
               gameId,
@@ -179,7 +197,11 @@ export class CaseOrchestratorService {
               globalController.signal
           );
         }));
-        enrichedChunks.push(...results);
+        // Do not release the generation slot while sibling AI calls are still running.
+        for (const result of results) {
+          if (result.status === 'rejected') throw result.reason;
+          enrichedChunks.push(result.value);
+        }
       }
 
       const enrichedCharacters = enrichedChunks.flat();
@@ -532,7 +554,9 @@ export class CaseOrchestratorService {
       maxRounds: game.maxRounds,
       difficulty: game.difficulty,
       winnerType: game.winnerType,
+      generationActive: game.state === GameStates.GENERATING && this.isGenerating(game.id),
       generationPhase: game.generationPhase,
+      generationAttempts: game.generationAttempts,
       generationError: game.generationError
     };
   }

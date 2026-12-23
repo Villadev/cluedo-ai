@@ -290,6 +290,8 @@ test('abort during retry backoff stops requests immediately', async () => {
 test('Swagger retains the start endpoint and documents resuming generation', async () => {
   const { swaggerSpec } = await import('../config/swagger.js');
   assert.ok(swaggerSpec.paths['/game/{id}/start'].post.description.includes('Reprèn'));
+  assert.ok(swaggerSpec.paths['/game/{id}/start'].post.responses['429']);
+  assert.ok(swaggerSpec.paths['/game/{id}/generation/cancel'].post.responses['200']);
 });
 
 test('backend schedules every evidence fact and keeps the culprit trace until the final round', async () => {
@@ -301,5 +303,57 @@ test('backend schedules every evidence fact and keeps the culprit trace until th
     assert.equal(new Set(facts.map(f => f.id)).size, facts.length);
     assert.equal(facts.find(f => f.id === 'trace')!.revealRound, rounds);
     assert.ok(Array.from({ length: rounds }, (_, i) => facts.filter(f => f.revealRound === i + 1).length).every(n => n >= 2));
+  }
+});
+
+test('queued game starts automatically after the first completes and interrupted queue can be resumed', { timeout: 10000 }, async () => {
+  const limits = [env.GENERATION_MAX_CONCURRENT, env.GENERATION_MAX_QUEUED] as const;
+  env.GENERATION_MAX_CONCURRENT = 1;
+  env.GENERATION_MAX_QUEUED = 1;
+  const first = { ...gameFor(4), id: 'fifo-first', state: 'LOBBY' as const };
+  const second = { ...gameFor(4), id: 'fifo-second', state: 'LOBBY' as const };
+  const store = memoryStore(first), ai = new AIService();
+  await store.create(second);
+  const engine = new GameEngine(store, ai);
+  const entered: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const victim = mock.method(ai, 'generateVictimName', async (gameId: string) => {
+    entered.push(gameId);
+    if (gameId === first.id) await gate;
+    return 'Víctima fictícia';
+  });
+  const f = fixture(first.players.map(p => p.nickname));
+  const until = async (predicate: () => boolean) => {
+    const end = Date.now() + 5000;
+    while (!predicate() && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.ok(predicate());
+  };
+  try {
+    await engine.startGame(first.id);
+    await until(() => entered.length === 1);
+    await engine.startGame(second.id);
+    assert.equal((await engine.getPublicState(second.id)).generationPhase, 'QUEUED');
+    assert.deepEqual(entered.slice(), [first.id]);
+    release();
+    await until(() => !engine.getOrchestrator().isGenerating(second.id));
+    assert.deepEqual(entered.slice(), [first.id, second.id]);
+    assert.equal((await store.getById(first.id))?.state, 'PLAYER_INFO');
+    assert.equal((await store.getById(second.id))?.state, 'PLAYER_INFO');
+
+    // A restart loses only the in-memory admission; durable state allows explicit recovery.
+    const orphan = { ...gameFor(4), id: 'fifo-orphan', generationPhase: 'QUEUED' as const };
+    await store.create(orphan);
+    const restarted = new GameEngine(store, ai);
+    assert.equal((await restarted.getPublicState(orphan.id)).generationActive, false);
+    await restarted.startGame(orphan.id);
+    await until(() => !restarted.getOrchestrator().isGenerating(orphan.id));
+    assert.equal((await store.getById(orphan.id))?.state, 'PLAYER_INFO');
+  } finally {
+    engine.getOrchestrator().cancelAll();
+    release();
+    victim.mock.restore();
+    f.restore();
+    [env.GENERATION_MAX_CONCURRENT, env.GENERATION_MAX_QUEUED] = limits;
   }
 });

@@ -108,7 +108,7 @@ gameRouter.post('/:id/join', asyncHandler((req: Request, res: Response) => contr
  * /game/{id}/start:
  *   post:
  *     summary: Iniciar partida
- *     description: Genera el cas de manera asíncrona. Reprèn les fases pendents després d’una fallada o d’un reinici del servidor, conservant el cas si participants i configuració no han canviat. No inicia una segona generació concurrent.
+ *     description: Genera el cas de manera asíncrona. Reprèn les fases pendents després d’una fallada o d’un reinici del servidor, conservant el cas si participants i configuració no han canviat. No inicia una segona generació concurrent. Les sol·licituds acceptades esperen en una cua FIFO amb capacitat limitada; si és plena, no es modifica la partida.
  *     parameters:
  *       - in: path
  *         name: id
@@ -119,9 +119,35 @@ gameRouter.post('/:id/join', asyncHandler((req: Request, res: Response) => contr
  *         description: ID de la partida
  *     responses:
  *       200:
- *         description: Partida iniciada.
+ *         description: Generació acceptada (en cua o iniciada).
+ *       409:
+ *         description: La partida ja ha començat o està en generació.
+ *       429:
+ *         description: Cua de generació plena; es pot reintentar més endavant.
  */
 gameRouter.post('/:id/start', asyncHandler((req: Request, res: Response) => controller.startGame(req, res)));
+/**
+ * @openapi
+ * /game/{id}/generation/cancel:
+ *   post:
+ *     summary: Cancel·lar la generació
+ *     description: Atura la generació en cua o activa, retorna al lobby i conserva els participants, els ajustos i els passos completats.
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *         description: ID de la partida
+ *     responses:
+ *       200:
+ *         description: Generació cancel·lada.
+ *       409:
+ *         description: La partida no està en generació.
+ */
+gameRouter.post('/:id/generation/cancel', asyncHandler((req: Request, res: Response) => controller.cancelGeneration(req, res)));
+
 /**
  * @openapi
  * /game/{id}/play:
@@ -479,7 +505,7 @@ gameRouter.get('/:id/solution', asyncHandler((req: Request, res: Response) => co
  * /game/{id}/state:
  *   get:
  *     summary: Obtenir l’estat de la partida
- *     description: Retorna la fase, la ronda i els ajustos actuals, inclòs el model de generació efectiu.
+ *     description: Retorna la fase, la ronda i els ajustos actuals, inclòs el model de generació efectiu. generationPhase pot ser QUEUED; generationActive indica si hi ha feina reservada, en cua o activa al procés actual.
  *     parameters:
  *       - in: path
  *         name: id

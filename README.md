@@ -90,6 +90,7 @@ Each service has an app-specific Dockerfile using the repository root as the bui
 - [Persistence decision (INFRA-02)](docs/persistence-architecture.md): selected PostgreSQL/Neon architecture and production-safe migration plan; cutover completed under INFRA-03.
 - [PostgreSQL migration (INFRA-03)](docs/postgres-migration.md): versioned schema, adapter, tooling, validation and production cutover evidence.
 - [Environment separation (INFRA-04)](docs/environment-separation.md): approved environment design, current local-to-production risk, isolation requirements and deferred staging activation.
+- [Generation concurrency (INFRA-05)](docs/generation-concurrency.md): bounded FIFO admission, cancellation, backpressure and operational limits.
 - [AI generation](docs/generation-luna.md): model selection, generation pipeline, recovery, cost and validation.
 
 Changes should be made on dedicated branches from `main` and submitted through pull requests.

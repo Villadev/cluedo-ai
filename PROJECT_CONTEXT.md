@@ -48,6 +48,8 @@ Game and player recovery codes allow session resolution (UUIDs are also supporte
 
 ## AI generation
 
+See [INFRA-05](docs/generation-concurrency.md): process-local bounded FIFO admission (default one executing case and three additional waiting places), HTTP 429 on saturation, cancellation that retains executing slots until settled, and explicit recovery of persisted interrupted work. Still run one backend writer process; distributed coordination, owner authorization and measured load capacity remain pending.
+
 The backend selects case facts and avoids recent repetitions where possible. AI generates the victim name and character text; the current orchestrator builds a simplified deterministic character plan, then generates narratives and round clues. A semantic review and deterministic checks precede finalization.
 
 Case generation supports a per-game selection of `gpt-6-luna` or `gpt-6.2-sol`, falling back to the server's `OPENAI_MODEL`. The live narrator uses the server setting. See [generation documentation](docs/generation-luna.md) for detailed behavior, recovery and testing.
