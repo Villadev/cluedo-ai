@@ -24,6 +24,20 @@ Actualització inicial: 2026-12-23. Document viu i font de veritat del progrés 
 7. Si apareix una tasca nova, vincular-la a l’èpica adequada; si canvia la visió, l’ordre o el model comercial, acordar-ho abans d’alterar el roadmap. SPIKE i planificació no autoritzen implementacions; respectar el flux de `AGENTS.md`.
 8. En lliurar una PR, comunicar tasques abordades, validacions, progrés anterior i proposat, bloquejos, següent tasca i URL de la PR.
 
+## Desenvolupament incremental i continuïtat en producció (obligatori)
+
+L'aplicació ja està en ús. Segons el flux de desplegament actual, una fusió a `main` pot arribar directament a producció. El llançament comercial no és el primer desplegament del joc. Cada tasca s'ha de planificar i lliurar com un increment complet, verificable, independentment desplegable i compatible amb el joc existent.
+
+- Cap PR pot deixar cap flux de joc actual inutilitzable, ni exigir que una altra PR futura estigui fusionada. Si diverses tasques són inseparables per oferir un flux funcional, lliurar-les juntes, mantenint els IDs i els criteris de cadascuna.
+- Si cal introduir fonaments d'una funcionalitat encara incompleta, fer-ho de forma additiva i no observable o darrere d'una bandera desactivada per defecte. No activar una funcionalitat parcial ni marcar-la completada si no compleix els seus criteris.
+- Preservar el recorregut actual de Master i Player mentre el nou recorregut no sigui complet i validat. L'autenticació nova, per exemple, no pot impedir crear o gestionar partides abans que el flux alternatiu estigui llest. No deixar vies antigues sense autorització quan s'activi el nou control d'accés; fer el canvi de forma coordinada i segura.
+- Mantenir compatibilitat de contractes REST, Socket.IO i dades entre versions durant el desplegament, incloent clients amb una versió anterior. Fer migracions de dades de manera progressiva, amb verificació, recuperació i una estratègia de rollback segura; no eliminar dades necessàries ni substituir persistència fins que el nou flux estigui preparat.
+- Valorar l'impacte en partides actives abans de fusionar. Quan no es pugui garantir una transició segura, bloquejar la fusió fins a acordar una finestra sense partides i un pla de recuperació amb l'Owner.
+- Criteri d'acceptació de cada PR aplicable: proves de regressió del flux de creació, incorporació/reconnexió, generació (fixtures sense cost), desenvolupament, pistes, acusacions i resolució, typecheck, compilacions i CI de les aplicacions afectades. Si una verificació crítica no es pot executar, la PR no es considera preparada per fusionar; informar-ne explícitament. No fer proves d'IA amb cost sense autorització.
+- Incloure a la PR l'impacte en producció, compatibilitat, ordre de desplegament si escau, riscos, comprovacions i com revertir o desactivar el canvi. No fusionar, activar banderes en producció ni desplegar manualment sense autorització. Després d'una fusió autoritzada, comprovar l'estat i la salut del desplegament quan sigui possible.
+
+Aquest requisit és transversal a totes les èpiques i no és una tasca nova que sumi al percentatge.
+
 ## Situació inicial
 
 La documentació actual descriu SQLite, backend + player-ui + master-ui, game IDs i recuperació, Socket.IO per partida, selecció de model i telemetria. Aquests són punts de partida, no equivalen a comptes multi-tenant, autorització comercial, retenció mínima o monitoratge Owner verificats. Fer auditories de fase 1 abans de consolidar el progrés.
@@ -219,5 +233,7 @@ La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’ha
 - Monetització (MON) queda fora de la 1.0. No obrir fase premium fins a acordar-la amb l’Owner.
 
 ## Registre de decisions
+
+- 2026-12-23 — Continuïtat en producció: cada increment ha de preservar el joc existent i ser desplegable de manera independent; els fonaments no actius no compten com a funcionalitats acabades.
 
 - 2026-12-23 — Roadmap inicial: 11 èpiques, 8 fases de desenvolupament + monetització futura. Priorització i criteris de progrés descrits en aquest document. No s’han creat features ni s’ha auditat tota la base de codi en aquesta PR de documentació.
