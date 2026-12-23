@@ -1,34 +1,18 @@
 import { createServer } from 'node:http';
 import { env } from './config/env.js';
 import { createApp } from './app.js';
-import { initSocket, sendNarratorMessage, emitGameStateUpdate, emitGenerationProgress } from './websocket/socket.js';
-import { gameEngine } from './models/dependencies.js';
+import { initSocket, wireGameEvents } from './websocket/socket.js';
+import { gameStore } from './models/dependencies.js';
 
-const bootstrap = (): void => {
+const bootstrap = async (): Promise<void> => {
+  await gameStore.check();
   const app = createApp();
   const server = createServer(app);
 
   // Initialize Socket.IO
   initSocket(server);
 
-  // Wire up game engine events to websocket
-  gameEngine.setSystemEventListener((gameId, message, type, roundNumber, sequenceId, timestamp) => {
-    sendNarratorMessage(gameId, message, type, roundNumber, sequenceId, undefined, undefined, timestamp);
-  });
-
-  gameEngine.setGameStateChangeListener((gameId, state) => {
-    const gameInfo = gameEngine.getGameStateInfo(gameId);
-    emitGameStateUpdate(gameId, gameInfo);
-  });
-
-  // Wire up orchestrator events to websocket (breaks circular dependency)
-  const orchestrator = gameEngine.getOrchestrator();
-  orchestrator.setGenerationProgressListener((gameId, progress) => {
-    emitGenerationProgress(gameId, progress);
-  });
-  orchestrator.setGameStateChangeListener((gameId, gameInfo) => {
-    emitGameStateUpdate(gameId, gameInfo);
-  });
+  wireGameEvents();
 
   server.listen(env.PORT, () => {
     console.log("[SERVER] Backend started with Socket.IO");
@@ -37,4 +21,8 @@ const bootstrap = (): void => {
   });
 };
 
-bootstrap();
+bootstrap().catch(async () => {
+  console.error('No s’ha pogut inicialitzar la persistència.');
+  await gameStore.close().catch(() => undefined);
+  process.exitCode = 1;
+});

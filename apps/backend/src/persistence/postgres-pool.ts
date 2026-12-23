@@ -14,7 +14,7 @@ export function createPostgresPool(connectionString: string | undefined, migrati
   // Local CI/PostgreSQL may run without TLS; remote connections must verify the server.
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   for (const key of ['sslmode', 'sslcert', 'sslkey', 'sslrootcert', 'ssl']) url.searchParams.delete(key);
-  return new Pool({
+  const pool = new Pool({
     connectionString: url.toString(),
     ssl: local ? undefined : { rejectUnauthorized: true },
     max: migration ? 1 : 5,
@@ -22,4 +22,6 @@ export function createPostgresPool(connectionString: string | undefined, migrati
     idleTimeoutMillis: 30000,
     statement_timeout: 15000
   });
+  pool.on('error', () => console.error('[DB] Connexió inactiva interrompuda.'));
+  return pool;
 }

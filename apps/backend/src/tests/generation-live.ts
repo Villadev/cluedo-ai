@@ -19,7 +19,7 @@ async function main(): Promise<void> {
     const game = gameFor(count), store = memoryStore(game);
     const started = Date.now();
     await new CaseOrchestratorService(new AIService(), store).generateCase(game.id, 'hard', game.maxRounds);
-    const result = store.getById(game.id)!;
+    const result = (await store.getById(game.id))!;
     const telemetry = telemetryService.getForGame(game.id);
     results.push({ players: count, run, model: env.OPENAI_MODEL,
       success: result.state === 'PLAYER_INFO', error: result.generationError,

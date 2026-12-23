@@ -12,7 +12,8 @@
     "test": "node --require ./src/tests/test-env.cjs --import tsx --test src/tests/*.test.ts",
     "test:live": "tsx src/tests/generation-live.ts",
     "db:migrate": "tsx src/persistence/migrate-cli.ts",
-    "db:import-sqlite": "tsx src/persistence/import-cli.ts"
+    "db:import-sqlite": "tsx src/persistence/import-cli.ts",
+    "test:runtime": "node --require ./src/tests/test-env.cjs --import tsx --test src/tests/runtime-flow.integration.ts"
   },
   "dependencies": {
     "better-sqlite3": "^12.8.0",
@@ -32,8 +33,9 @@
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",
     "@types/node": "^22.13.10",
+    "@types/pg": "^8.23.1",
+    "socket.io-client": "^4.8.4",
     "tsx": "^4.19.3",
-    "typescript": "5.9.3",
-    "@types/pg": "^8.23.1"
+    "typescript": "5.9.3"
   }
 }

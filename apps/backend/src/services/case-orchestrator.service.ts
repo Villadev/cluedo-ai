@@ -42,6 +42,8 @@ export class CaseOrchestratorService {
     this.active.set(gameId, controller);
     try {
       await this.runGeneration(gameId, difficulty, maxRounds, controller.signal, Date.now(), 0);
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
     } finally { if (this.active.get(gameId) === controller) this.active.delete(gameId); }
   }
 
@@ -67,19 +69,25 @@ export class CaseOrchestratorService {
   }
 
   private async runGeneration(gameId: string, difficulty: Difficulty, maxRounds: number, externalSignal: AbortSignal, globalStartTime: number, repairAttempt: number): Promise<void> {
-    const game = this.store.getById(gameId);
-    if (!game) return;
-
+    const game = await this.store.withGame(gameId, async () => {
+      externalSignal.throwIfAborted();
+      const game = await this.store.getById(gameId);
+      externalSignal.throwIfAborted();
+      if (!game || game.state !== GameStates.GENERATING) return undefined;
+      const model = game.generationModel ?? env.OPENAI_MODEL;
+      const signature = createHash('sha256').update(JSON.stringify({ version: 4,
+        players: game.players.map(p => [p.id, p.nickname]), difficulty, maxRounds,
+        model, batchSize: this.BATCH_SIZE,
+        budgets: [env.OPENAI_MAX_TOKENS_JSON, env.OPENAI_MAX_TOKENS_CLUES, env.OPENAI_MAX_TOKENS_NARRATIVES, env.OPENAI_MAX_TOKENS_REVIEW]
+      })).digest('hex');
+      if (game.generationCheckpoint?.signature !== signature) {
+        game.generationCheckpoint = { signature, steps: {} };
+        await this.store.save(game);
+      }
+      return game;
+    });
+    if (!game || externalSignal.aborted) return;
     const model = game.generationModel ?? env.OPENAI_MODEL;
-    const signature = createHash('sha256').update(JSON.stringify({ version: 4,
-      players: game.players.map(p => [p.id, p.nickname]), difficulty, maxRounds,
-      model, batchSize: this.BATCH_SIZE,
-      budgets: [env.OPENAI_MAX_TOKENS_JSON, env.OPENAI_MAX_TOKENS_CLUES, env.OPENAI_MAX_TOKENS_NARRATIVES, env.OPENAI_MAX_TOKENS_REVIEW]
-    })).digest('hex');
-    if (game.generationCheckpoint?.signature !== signature) {
-      game.generationCheckpoint = { signature, steps: {} };
-      this.store.save(game);
-    }
     const globalController = new AbortController();
     const cancel = () => globalController.abort();
     externalSignal.addEventListener('abort', cancel, { once: true });
@@ -94,7 +102,7 @@ export class CaseOrchestratorService {
 
       const allowedPlayerNames = game.players.map(p => p.nickname).filter(Boolean);
       // 1. SKELETON
-      const recent = this.store.list()
+      const recent = (await this.store.list())
         .filter(previous => previous.id !== gameId && (previous.murder || previous.generationCheckpoint?.steps.skeleton))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         .slice(0, 3)
@@ -123,7 +131,7 @@ export class CaseOrchestratorService {
       fullCase = { ...skeleton, victim, characters: [], clues: {}, generationFeedback: game.generationCheckpoint?.feedback };
 
       // Immediate persistence of solution seed
-      this.persistPartialData(gameId, {
+      await this.persistPartialData(gameId, globalController.signal, {
         solution: {
           assassin: skeleton.assassin || '',
           weapon: skeleton.weapon || '',
@@ -212,8 +220,8 @@ export class CaseOrchestratorService {
       fullCase.solutionNarrative = narratives.solutionNarrative;
 
       // Immediate persistence of introduction and final narrative
-      const currentSolution = this.store.getById(gameId)?.solution;
-      this.persistPartialData(gameId, {
+      const currentSolution = (await this.store.getById(gameId))?.solution;
+      await this.persistPartialData(gameId, globalController.signal, {
         introNarrative: narratives.introductionNarrative,
         solution: currentSolution ? { ...currentSolution, finalNarrative: narratives.solutionNarrative } : null
       });
@@ -232,7 +240,7 @@ export class CaseOrchestratorService {
       );
       if (review.issues.length) throw new CaseReviewError(review.issues.map(i => i.area), review.issues.map(i => i.reason).join(' '));
       globalController.signal.throwIfAborted();
-      this.finalizeGame(gameId, fullCase as FullCase);
+      await this.finalizeGame(gameId, globalController.signal, fullCase as FullCase);
       const totalTimeMs = Date.now() - globalStartTime;
       console.log("[GENERATION] Total time:", totalTimeMs, "ms");
       telemetryService.setTotalTime(gameId, totalTimeMs);
@@ -240,19 +248,24 @@ export class CaseOrchestratorService {
     } catch (error: any) {
       if (externalSignal.aborted) return;
       if (error instanceof CaseReviewError) {
-        const current = this.store.getById(gameId);
-        if (current?.generationCheckpoint) {
-          const checkpoint = current.generationCheckpoint;
-          checkpoint.feedback = error.message;
-          const invalidPlan = error.areas.includes('plan');
-          for (const key of Object.keys(checkpoint.steps)) {
-            if (key === CASE_REVIEW_STEP || key === 'case_review' ||
-                (invalidPlan && (key === 'characters_basic' || key === 'relations_matrix' || key === 'case_plan' || key.startsWith('characters_enrich'))) ||
-                ((invalidPlan || error.areas.includes('clues')) && key.startsWith('clues_round_')) ||
-                ((invalidPlan || error.areas.includes('narratives')) && key === 'narratives')) delete checkpoint.steps[key];
+        await this.store.withGame(gameId, async () => {
+          if (externalSignal.aborted) return;
+          const current = await this.store.getById(gameId);
+          if (externalSignal.aborted) return;
+          if (current?.state === GameStates.GENERATING && current.generationCheckpoint) {
+            const checkpoint = current.generationCheckpoint;
+            checkpoint.feedback = error.message;
+            const invalidPlan = error.areas.includes('plan');
+            for (const key of Object.keys(checkpoint.steps)) {
+              if (key === CASE_REVIEW_STEP || key === 'case_review' ||
+                  (invalidPlan && (key === 'characters_basic' || key === 'relations_matrix' || key === 'case_plan' || key.startsWith('characters_enrich'))) ||
+                  ((invalidPlan || error.areas.includes('clues')) && key.startsWith('clues_round_')) ||
+                  ((invalidPlan || error.areas.includes('narratives')) && key === 'narratives')) delete checkpoint.steps[key];
+            }
+            await this.store.save(current);
           }
-          this.store.save(current);
-        }
+        });
+        if (externalSignal.aborted) return;
         if (repairAttempt < 2 && !globalController.signal.aborted) {
           clearTimeout(globalTimeout);
           return await this.runGeneration(gameId, difficulty, maxRounds, externalSignal, globalStartTime, repairAttempt + 1);
@@ -270,7 +283,7 @@ export class CaseOrchestratorService {
         message: error.message || 'Error desconegut durant la generació',
         stack: error.stack
       });
-      this.handleFailure(gameId, error instanceof CaseReviewError ? 'El cas encara presenta incoherències. Torna a iniciar per recuperar la generació.' : 'No s’ha pogut completar la generació. Torna a iniciar per reprendre-la.');
+      await this.handleFailure(gameId, externalSignal, error instanceof CaseReviewError ? 'El cas encara presenta incoherències. Torna a iniciar per recuperar la generació.' : 'No s’ha pogut completar la generació. Torna a iniciar per reprendre-la.');
     } finally {
       clearTimeout(globalTimeout);
       externalSignal.removeEventListener('abort', cancel);
@@ -285,10 +298,11 @@ export class CaseOrchestratorService {
     globalSignal: AbortSignal
   ): Promise<T> {
     globalSignal.throwIfAborted();
-    const cached = this.store.getById(gameId)?.generationCheckpoint?.steps[stepName];
+    const cached = (await this.store.getById(gameId))?.generationCheckpoint?.steps[stepName];
+    globalSignal.throwIfAborted();
     if (cached !== undefined) return structuredClone(cached) as T;
     const startedAt = Date.now();
-    this.updateGenerationMetadata(gameId, phase, 1);
+    await this.updateGenerationMetadata(gameId, globalSignal, phase, 1);
 
     if (this.onGenerationProgress) this.onGenerationProgress(gameId, {
       phase,
@@ -311,12 +325,14 @@ export class CaseOrchestratorService {
       const pending = task(stepController.signal);
       const result = pending instanceof Promise ? await pending : pending;
       stepController.signal.throwIfAborted();
-      const current = this.store.getById(gameId);
-      if (!current || current.state !== GameStates.GENERATING) throw new Error('Generació cancel·lada.');
-      if (current.generationCheckpoint) {
+      await this.store.withGame(gameId, async () => {
+        stepController.signal.throwIfAborted();
+        const current = await this.store.getById(gameId);
+        stepController.signal.throwIfAborted();
+        if (!current || current.state !== GameStates.GENERATING || !current.generationCheckpoint) throw new Error('Generació cancel·lada.');
         current.generationCheckpoint.steps[stepName] = structuredClone(result);
-        this.store.save(current);
-      }
+        await this.store.save(current);
+      });
       const endedAt = Date.now();
 
       telemetryService.record({
@@ -346,27 +362,35 @@ export class CaseOrchestratorService {
     }
   }
 
-  private updateGenerationMetadata(gameId: string, phase: GenerationPhase, attempt: number) {
-    const game = this.store.getById(gameId);
-    if (game) {
-      game.generationPhase = phase;
-      game.generationStepStartedAt = Date.now();
-      game.generationAttempts = attempt;
-      game.updatedAt = nowIso();
-      this.store.save(game);
-    }
+  private async updateGenerationMetadata(gameId: string, signal: AbortSignal, phase: GenerationPhase, attempt: number) {
+    await this.store.withGame(gameId, async () => {
+      signal.throwIfAborted();
+      const game = await this.store.getById(gameId);
+      signal.throwIfAborted();
+      if (game?.state === GameStates.GENERATING) {
+        game.generationPhase = phase;
+        game.generationStepStartedAt = Date.now();
+        game.generationAttempts = attempt;
+        game.updatedAt = nowIso();
+        await this.store.save(game);
+      }
+    });
   }
 
-  private persistPartialData(gameId: string, data: Partial<Game>) {
-    const game = this.store.getById(gameId);
-    if (game) {
-      Object.assign(game, data);
-      game.updatedAt = nowIso();
-      this.store.save(game);
+  private async persistPartialData(gameId: string, signal: AbortSignal, data: Partial<Game>) {
+    await this.store.withGame(gameId, async () => {
+      signal.throwIfAborted();
+      const game = await this.store.getById(gameId);
+      signal.throwIfAborted();
+      if (game?.state === GameStates.GENERATING) {
+        Object.assign(game, data);
+        game.updatedAt = nowIso();
+        await this.store.save(game);
 
-      const gameInfo = this.getGameStateInfo(game);
-      if (this.onGameStateChange) this.onGameStateChange(gameId, gameInfo);
-    }
+        const gameInfo = this.getGameStateInfo(game);
+        if (this.onGameStateChange) this.onGameStateChange(gameId, gameInfo);
+      }
+    });
   }
 
   private mapToCharacters(aiCharacters: AIServiceCharacter[], assassinName: string): Character[] {
@@ -394,98 +418,106 @@ export class CaseOrchestratorService {
     return newArray;
   }
 
-  private finalizeGame(gameId: string, caseData: FullCase) {
-    const game = this.store.getById(gameId);
-    if (!game) return;
+  private async finalizeGame(gameId: string, signal: AbortSignal, caseData: FullCase) {
+    await this.store.withGame(gameId, async () => {
+      signal.throwIfAborted();
+      const game = await this.store.getById(gameId);
+      signal.throwIfAborted();
+      if (!game || game.state !== GameStates.GENERATING) return;
 
-    // Use already persisted solution/murder seed if available
-    game.murder = {
-      killerPlayerId: game.murder?.killerPlayerId || '',
-      weapon: caseData.weapon,
-      location: caseData.location,
-      victim: caseData.victim,
-      crimeWindow: caseData.crimeWindow
-    };
+      // Use already persisted solution/murder seed if available
+      game.murder = {
+        killerPlayerId: game.murder?.killerPlayerId || '',
+        weapon: caseData.weapon,
+        location: caseData.location,
+        victim: caseData.victim,
+        crimeWindow: caseData.crimeWindow
+      };
 
-    game.introNarrative = caseData.introductionNarrative;
-    game.solution = {
-      assassin: caseData.assassin,
-      weapon: caseData.weapon,
-      location: caseData.location,
-      victimName: caseData.victim,
-      finalNarrative: caseData.solutionNarrative
-    };
+      game.introNarrative = caseData.introductionNarrative;
+      game.solution = {
+        assassin: caseData.assassin,
+        weapon: caseData.weapon,
+        location: caseData.location,
+        victimName: caseData.victim,
+        finalNarrative: caseData.solutionNarrative
+      };
 
-    const characters = this.mapToCharacters(caseData.characters, caseData.assassin);
-    game.characters = characters;
+      const characters = this.mapToCharacters(caseData.characters, caseData.assassin);
+      game.characters = characters;
 
-    // Logic character-to-player assignment by name
-    game.players.forEach(p => {
-      const char = characters.find(c => c.name.trim().toLowerCase() === p.nickname.trim().toLowerCase());
-      if (char) {
-        p.characterId = char.id;
-        if (char.isAssassin) {
-          game.assassinCharacterId = char.id;
-          game.murder!.killerPlayerId = p.id;
-          game.solution!.assassinId = p.id;
+      // Logic character-to-player assignment by name
+      game.players.forEach(p => {
+        const char = characters.find(c => c.name.trim().toLowerCase() === p.nickname.trim().toLowerCase());
+        if (char) {
+          p.characterId = char.id;
+          if (char.isAssassin) {
+            game.assassinCharacterId = char.id;
+            game.murder!.killerPlayerId = p.id;
+            game.solution!.assassinId = p.id;
+          }
         }
-      }
-    });
+      });
 
-    const allClues: Clue[] = [];
-    Object.entries(caseData.clues).forEach(([roundKey, cluesForRound]) => {
-      const roundNum = parseInt(roundKey.replace('round', ''));
-      if (isNaN(roundNum)) return;
+      const allClues: Clue[] = [];
+      Object.entries(caseData.clues).forEach(([roundKey, cluesForRound]) => {
+        const roundNum = parseInt(roundKey.replace('round', ''));
+        if (isNaN(roundNum)) return;
 
-      cluesForRound.forEach((c: AIServiceClue) => {
-        allClues.push({
-          id: generateId(),
-          type: c.type || 'rumor',
-          text: c.text || 'Pista no disponible temporalment',
-          isTrue: typeof c.isTrue === 'boolean' ? c.isTrue : true,
-          roundNumber: roundNum,
-          createdAt: nowIso()
+        cluesForRound.forEach((c: AIServiceClue) => {
+          allClues.push({
+            id: generateId(),
+            type: c.type || 'rumor',
+            text: c.text || 'Pista no disponible temporalment',
+            isTrue: typeof c.isTrue === 'boolean' ? c.isTrue : true,
+            roundNumber: roundNum,
+            createdAt: nowIso()
+          });
         });
       });
-    });
-    game.clues = allClues;
+      game.clues = allClues;
 
-    game.generationCheckpoint = undefined;
-    game.generationError = undefined;
-    game.generationPhase = GenerationPhases.DONE;
-    game.state = GameStates.PLAYER_INFO;
-    game.updatedAt = nowIso();
-    this.store.save(game);
-
-    if (this.onGenerationProgress) this.onGenerationProgress(gameId, {
-      phase: GenerationPhases.DONE,
-      attempt: 1,
-      elapsedMs: 0
-    });
-
-    const gameInfo = this.getGameStateInfo(game);
-    if (this.onGameStateChange) this.onGameStateChange(gameId, gameInfo);
-  }
-
-  private handleFailure(gameId: string, error: string) {
-    const game = this.store.getById(gameId);
-    if (game) {
-      game.state = GameStates.LOBBY;
-      game.generationPhase = GenerationPhases.FAILED;
-      game.generationError = error;
+      game.generationCheckpoint = undefined;
+      game.generationError = undefined;
+      game.generationPhase = GenerationPhases.DONE;
+      game.state = GameStates.PLAYER_INFO;
       game.updatedAt = nowIso();
-      this.store.save(game);
+      await this.store.save(game);
+
+      if (this.onGenerationProgress) this.onGenerationProgress(gameId, {
+        phase: GenerationPhases.DONE,
+        attempt: 1,
+        elapsedMs: 0
+      });
 
       const gameInfo = this.getGameStateInfo(game);
       if (this.onGameStateChange) this.onGameStateChange(gameId, gameInfo);
+    });
+  }
 
-      if (this.onGenerationProgress) this.onGenerationProgress(gameId, {
-        phase: GenerationPhases.FAILED,
-        attempt: game.generationAttempts || 1,
-        elapsedMs: 0,
-        error
-      });
-    }
+  private async handleFailure(gameId: string, signal: AbortSignal, error: string) {
+    await this.store.withGame(gameId, async () => {
+      if (signal.aborted) return;
+      const game = await this.store.getById(gameId);
+      if (signal.aborted) return;
+      if (game?.state === GameStates.GENERATING) {
+        game.state = GameStates.LOBBY;
+        game.generationPhase = GenerationPhases.FAILED;
+        game.generationError = error;
+        game.updatedAt = nowIso();
+        await this.store.save(game);
+
+        const gameInfo = this.getGameStateInfo(game);
+        if (this.onGameStateChange) this.onGameStateChange(gameId, gameInfo);
+
+        if (this.onGenerationProgress) this.onGenerationProgress(gameId, {
+          phase: GenerationPhases.FAILED,
+          attempt: game.generationAttempts || 1,
+          elapsedMs: 0,
+          error
+        });
+      }
+    });
   }
 
   private getGameStateInfo(game: Game) {

@@ -45,30 +45,12 @@ export const initSocket = (httpServer: HttpServer): Server => {
 
     console.log(`WS_CLIENT_CONNECTED: ${socket.id}, gameId: ${gameId}, playerId: ${playerId}`);
 
-    if (gameId && typeof gameId === 'string') {
-      socket.join(gameId);
-      console.log(`Socket ${socket.id} joined room ${gameId}`);
-
-      try {
-        const gameInfo = gameEngine.getGameStateInfo(gameId);
-        socket.emit('game_state_update', {
-          gameId,
-          ...gameInfo
-        });
-      } catch (error) {
-        console.error('Error emitting initial state:', error);
-      }
-    }
-
-    socket.emit('connected', { message: 'Connected to Cluedo AI websocket server' });
-
-    socket.on('resync_request', (payload: { gameId: string; playerId?: string }) => {
+    socket.on('resync_request', async (payload: { gameId: string; playerId?: string }) => {
       console.log('WS_RESYNC_REQUEST:', payload);
       try {
         const gameId = payload.gameId;
         const playerId = payload.playerId;
-        const gameState = gameEngine.getPublicState(gameId, playerId);
-        const chatHistory = gameEngine.getChatHistory(gameId);
+        const { gameState, chatHistory } = await gameEngine.getResyncData(gameId, playerId);
 
         socket.emit('resync_data', {
           gameState,
@@ -81,11 +63,11 @@ export const initSocket = (httpServer: HttpServer): Server => {
       }
     });
 
-    socket.on('update_difficulty', (payload: { gameId: string; difficulty: Difficulty }) => {
+    socket.on('update_difficulty', async (payload: { gameId: string; difficulty: Difficulty }) => {
       console.log('WS_EVENT: update_difficulty', payload);
       try {
-        gameEngine.updateDifficulty(payload.gameId, payload.difficulty);
-        const gameInfo = gameEngine.getGameStateInfo(payload.gameId);
+        await gameEngine.updateDifficulty(payload.gameId, payload.difficulty);
+        const gameInfo = await gameEngine.getGameStateInfo(payload.gameId);
         emitGameStateUpdate(payload.gameId, gameInfo);
       } catch (error: any) {
         console.error('WS_ERROR updating difficulty:', error);
@@ -114,6 +96,26 @@ export const initSocket = (httpServer: HttpServer): Server => {
     socket.on('disconnect', () => {
       console.log(`WS_CLIENT_DISCONNECTED: ${socket.id}`);
     });
+
+    void (async () => {
+      if (gameId && typeof gameId === 'string') {
+        socket.join(gameId);
+        console.log(`Socket ${socket.id} joined room ${gameId}`);
+
+        try {
+          const gameInfo = await gameEngine.getGameStateInfo(gameId);
+          socket.emit('game_state_update', {
+            gameId,
+            ...gameInfo
+          });
+        } catch (error) {
+          console.error('Error emitting initial state:', error);
+        }
+      }
+
+      socket.emit('connected', { message: 'Connected to Cluedo AI websocket server' });
+
+    })();
   });
 
   return io;
@@ -148,6 +150,7 @@ const processQuestionQueue = async (gameId: string): Promise<void> => {
         playerNameOverride: questionEntry?.playerName || 'Jugador',
         roundNumber: result.game.roundNumber,
         sequenceId: questionEntry?.sequenceId,
+        timestamp: questionEntry?.timestamp,
         persist: false
       });
 
@@ -156,6 +159,7 @@ const processQuestionQueue = async (gameId: string): Promise<void> => {
         type: 'narrator',
         roundNumber: result.game.roundNumber,
         sequenceId: responseEntry?.sequenceId,
+        timestamp: responseEntry?.timestamp,
         persist: false
       });
 
@@ -165,12 +169,12 @@ const processQuestionQueue = async (gameId: string): Promise<void> => {
       console.log(`[QUESTION WORKER] Queue drained. Proceeding with turn transition.`);
 
       // 4. Round management & state update
-      await gameEngine.nextTurn(task.gameId);
+      await gameEngine.nextTurn(task.gameId, result.game.roundNumber, task.playerId);
 
       // Wait for any system/round messages enqueued by nextTurn to be emitted
       await waitForQueueToDrain();
 
-      const updatedGame = gameEngine.getGameStateInfo(task.gameId);
+      const updatedGame = await gameEngine.getGameStateInfo(task.gameId);
       emitGameStateUpdate(task.gameId, updatedGame);
 
     } catch (error: any) {
@@ -288,11 +292,9 @@ const processQueue = async (): Promise<void> => {
     };
 
     console.log(`[QUEUE WORKER] Emitting ${type} to room ${gameId} (Seq: ${sequenceId}): ${message.substring(0, 30)}...`);
-    getSocketServer().to(gameId).emit('chat_message', systemMsg);
-
     if (persist) {
       try {
-        gameEngine.recordChatMessage(gameId, {
+        await gameEngine.recordChatMessage(gameId, {
           type,
           playerName,
           message,
@@ -302,8 +304,10 @@ const processQueue = async (): Promise<void> => {
         });
       } catch (e) {
         console.warn(`[QUEUE WORKER] Could not persist message to history for game ${gameId}`);
+        continue;
       }
     }
+    getSocketServer().to(gameId).emit('chat_message', systemMsg);
 
     await new Promise(res => setTimeout(res, 150));
   }
@@ -326,3 +330,24 @@ export const sendNarratorMessage = (
     playerId,
     playerNameOverride, timestamp, persist: false });
 };
+
+export function wireGameEvents(): void {
+  // Wire up game engine events to websocket
+  gameEngine.setSystemEventListener((gameId, message, type, roundNumber, sequenceId, timestamp) => {
+    sendNarratorMessage(gameId, message, type, roundNumber, sequenceId, undefined, undefined, timestamp);
+  });
+
+  gameEngine.setGameStateChangeListener((gameId, _state, gameInfo) => {
+    emitGameStateUpdate(gameId, gameInfo);
+  });
+
+  // Wire up orchestrator events to websocket (breaks circular dependency)
+  const orchestrator = gameEngine.getOrchestrator();
+  orchestrator.setGenerationProgressListener((gameId, progress) => {
+    emitGenerationProgress(gameId, progress);
+  });
+  orchestrator.setGameStateChangeListener((gameId, gameInfo) => {
+    emitGameStateUpdate(gameId, gameInfo);
+  });
+
+}

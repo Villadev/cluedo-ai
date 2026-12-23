@@ -45,6 +45,12 @@ export class PostgresGameRepository implements GameRepository {
     return decode(rows[0]);
   }
 
+  async clear(): Promise<void> { await this.pool.query('DELETE FROM games'); }
+
+  async close(): Promise<void> { await this.pool.end(); }
+
+  async check(): Promise<void> { await this.pool.query('SELECT version FROM games LIMIT 1'); }
+
   async delete(id: string, expectedVersion: string): Promise<void> {
     const result = await this.pool.query('DELETE FROM games WHERE id = $1 AND version = $2::bigint', [id, expectedVersion]);
     if (result.rowCount !== 1) throw new GameWriteConflict();

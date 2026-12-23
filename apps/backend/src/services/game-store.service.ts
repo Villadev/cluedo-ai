@@ -1,62 +1,65 @@
 import type { Game } from '../types/game.types.js';
-import type { DbService } from './db.service.js';
+import { GameWriteConflict, PersistenceUnavailable, type GameRepository, type StoredGame } from '../persistence/game-repository.js';
 
+/**
+ * One short mutation at a time per game in the single backend process.
+ * The global barrier is only used for the existing delete-all operation.
+ * Database version checks protect against stale snapshots; no lock is held during AI calls.
+ */
 export class GameStoreService {
-  constructor(private readonly dbService: DbService) {}
+  private readonly tails = new Map<string, Promise<void>>();
+  private barrier: Promise<void> = Promise.resolve();
+  private readonly versions = new WeakMap<Game, string>();
 
-  public save(game: Game): void {
-    const db = this.dbService.getDatabase();
-    const stmt = db.prepare(`
-      INSERT INTO games (id, payload, updated_at)
-      VALUES (?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        payload = excluded.payload,
-        updated_at = excluded.updated_at
-    `);
+  constructor(private readonly repository: GameRepository) {}
 
-    stmt.run(game.id, JSON.stringify(game), game.updatedAt || new Date().toISOString());
+  public withGame<T>(id: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.tails.get(id) ?? Promise.resolve();
+    const result = Promise.all([previous, this.barrier]).then(task);
+    const tail = result.then(() => undefined, () => undefined);
+    this.tails.set(id, tail);
+    void tail.then(() => { if (this.tails.get(id) === tail) this.tails.delete(id); });
+    return result;
   }
 
-  public getById(gameId: string): Game | undefined {
-    const db = this.dbService.getDatabase();
-    const stmt = db.prepare('SELECT payload FROM games WHERE id = ?');
-    const row = stmt.get(gameId) as { payload: string } | undefined;
-
-    if (!row) return undefined;
-    return JSON.parse(row.payload) as Game;
+  public withAll<T>(task: () => Promise<T>): Promise<T> {
+    const result = Promise.all([this.barrier, ...this.tails.values()]).then(task);
+    this.barrier = result.then(() => undefined, () => undefined);
+    return result;
   }
 
-  public clear(): void {
-    const db = this.dbService.getDatabase();
-    db.prepare('DELETE FROM games').run();
+  private async database<T>(task: () => Promise<T>): Promise<T> {
+    try { return await task(); }
+    catch (error) {
+      if (error instanceof GameWriteConflict) throw error;
+      throw new PersistenceUnavailable();
+    }
   }
 
-  public list(): Game[] {
-    const db = this.dbService.getDatabase();
-    const stmt = db.prepare('SELECT payload FROM games');
-    const rows = stmt.all() as { payload: string }[];
-    return rows.map(row => JSON.parse(row.payload) as Game);
+  private track(row: StoredGame): Game {
+    this.versions.set(row.game, row.version);
+    return row.game;
   }
 
-  public appendChatMessage(gameId: string, message: any): void {
-    const db = this.dbService.getDatabase();
-    // Using json_insert and json_extract to atomically append to chatHistory
-    const stmt = db.prepare(`
-      UPDATE games
-      SET payload = json_set(
-        payload,
-        '$.chatHistory',
-        json_insert(
-          json_extract(payload, '$.chatHistory'),
-          '$[' || json_array_length(json_extract(payload, '$.chatHistory')) || ']',
-          json(?)
-        ),
-        '$.updatedAt',
-        ?
-      )
-      WHERE id = ?
-    `);
-
-    stmt.run(JSON.stringify(message), new Date().toISOString(), gameId);
+  public async create(game: Game): Promise<void> {
+    const row = await this.database(() => this.repository.create(game));
+    this.versions.set(game, row.version);
   }
+
+  public async save(game: Game): Promise<void> {
+    const version = this.versions.get(game);
+    if (!version) throw new GameWriteConflict();
+    const row = await this.database(() => this.repository.save(game, version));
+    this.versions.set(game, row.version);
+  }
+
+  public async getById(id: string): Promise<Game | undefined> {
+    const row = await this.database(() => this.repository.getById(id));
+    return row && this.track(row);
+  }
+
+  public async list(): Promise<Game[]> { return (await this.database(() => this.repository.list())).map(row => this.track(row)); }
+  public async clear(): Promise<void> { await this.database(() => this.repository.clear()); }
+  public async close(): Promise<void> { await this.repository.close(); }
+  public async check(): Promise<void> { await this.database(() => this.repository.check()); }
 }

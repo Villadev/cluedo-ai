@@ -55,9 +55,9 @@ The backend CI workflow runs typecheck, fixture-based tests and build using Node
 
 Live model benchmarks consume API credits and are not part of the default test suite. See [generation documentation](docs/generation-luna.md).
 
-## PostgreSQL migration tooling (INFRA-03, in progress)
+## PostgreSQL persistence (INFRA-03)
 
-The live backend still uses SQLite. Do not set SQLite's `DATABASE_URL` to a PostgreSQL connection string. A new, separate PostgreSQL repository and explicit SQL migrations are available for development/validation only.
+The asynchronous game engine supports both SQLite (default, including existing databases) and PostgreSQL. The live backend remains SQLite until an authorized cutover. Do not set SQLite's `DATABASE_URL` to a PostgreSQL connection string. Set `PERSISTENCE_DRIVER=postgres` and `POSTGRES_URL` to an authorized application connection only after migrations. Startup checks the selected repository; a failed connection never falls back to SQLite.
 
 From `apps/backend`, configure `POSTGRES_MIGRATION_URL` with the direct connection to an authorized, empty test database. Then run:
 
@@ -67,9 +67,12 @@ npm run db:migrate
 npm run db:import-sqlite -- /path/to/authorized-snapshot.db
 # With TEST_POSTGRES_URL set to a dedicated disposable test database:
 npm test
+# REST + Socket.IO runtime tests (SQLite fixture and dedicated local PostgreSQL cluedo_test)
+npm run test:runtime
+TEST_RUNTIME_DRIVER=postgres npm run test:runtime
 ```
 
-See [INFRA-03](docs/postgres-migration.md) for workflow, status and production safeguards. No real data import or change of production configuration is required or authorized by these commands alone.
+See [INFRA-03](docs/postgres-migration.md) for workflow, status and production safeguards. No real data import or change of production configuration is required or authorized by these commands alone. The migration URL is direct and should not be configured on Render; the application URL should use a least-privilege role.
 
 ## Docker and deployment
 
