@@ -7,7 +7,7 @@ Dependències: [INFRA-01](infrastructure-inventory.md), [INFRA-02](persistence-a
 
 - Projecte Neon independent **Cluedo AI** (`royal-wave-20587874`), PostgreSQL 17, AWS Oregon (`aws-us-west-2`), organització en pla Free, compute inicial 0,25 CU.
 - Branca arrel `production` (`br-restless-truth-bfq680m2`) i branca de validació `infra-03-validation` (`br-muddy-band-bfrvr9z7`), BD `cluedo`.
-- Només s'ha aplicat la migració 001 a la branca de validació, en transacció, amb registre del checksum i recompte inicial de zero partides. No s'ha recuperat ni exposat cap credencial.
+- La migració 001 s'ha aplicat a les branques de validació i production, aquesta darrera amb autorització explícita de l'Owner el 2026-12-23. Verificat checksum 4fe707c754aa4c92a390a3c25f6b7ee9e87ec3a6f73167513d9f0f503d0c662b i zero partides en ambdues branques. No s'ha recuperat ni exposat cap credencial.
 - L'Owner ha confirmat començar de zero. No s'han llegit/copiat dades reals ni s'han eliminat fitxers, partides, secrets o recursos de producció. No cal importar les partides actuals, però l'importador opcional conserva compatibilitat del JSON legacy en proves i per una recuperació autoritzada.
 - No s'ha modificat Render, no s'ha contractat cap pla de pagament i cap branca de Neon s'ha connectat al joc. Les quotes reals i la latència de Neon encara s'han de validar.
 
@@ -29,9 +29,9 @@ Dependències: [INFRA-01](infrastructure-inventory.md), [INFRA-02](persistence-a
 
 ## Validació
 
-- Typecheck i build del backend superats.
+- Typecheck i build del backend superats. GitHub Actions del canvi funcional [51366405114](https://github.com/Villadev/cluedo-ai/actions/runs/51366405114) superat.
 - 39 proves de backend superades, incloses 36 originals, dues de configuració i persistència real i una de fallada d’escriptura sense emetre esdeveniments amb PostgreSQL 17.12 local. La prova comprova migracions repetibles, importació amb checkpoint fictici, equivalència, persistència entre instàncies de repositori, independència entre partides, col·lisió concurrent, rollback i no ressuscitar una partida eliminada.
-- DDL 001 executat a Neon de validació, checksum registrat. No equival a executar el backend contra Neon. CI configura PostgreSQL 17 descartable en el workflow de backend.
+- DDL 001 executat a Neon de validació i production, checksum registrat i zero files. No equival a executar el backend contra Neon. CI configura PostgreSQL 17 descartable en el workflow de backend.
 - Prova addicional de runtime real (HTTP Express + Socket.IO client) amb els dos motors: base SQLite amb esquema antic, dos jocs independents, incorporacions concurrents, codi i reconnexió, recuperació després de fallada de ronda amb fixtures, pistes idempotents, pregunta IA simulada, acusació/resolució, reset i esborrat, lectura amb connexió nova, conflicte de versió i cancel·lació de generació pendent. Cap crida real OpenAI. UI sense canvis; compilacions Angular no executades, contractes verificats per les proves de runtime. CI ampliada a ambdós motors.
 
 ## Ús de validació
@@ -49,7 +49,7 @@ TEST_RUNTIME_DRIVER=postgres npm run test:runtime  # TEST_POSTGRES_URL local, cl
 ## Tall de producció (pendent d'autorització)
 
 1. Verificar CI de la PR i establir una finestra sense partides actives abans de fusionar, ja que Render desplega automàticament i SQLite és efímer.
-2. Aplicar 001 a la branca Neon production encara no connectada (autorització explícita necessària), comprovar checksum i zero files. Crear el rol d'aplicació separat amb CONNECT a cluedo, USAGE a public i SELECT/INSERT/UPDATE/DELETE sobre games; no propietari ni rol de migració. Secret exclusivament a Render, mai Git ni xat.
+2. L'esquema 001 ja s'ha aplicat a production Neon amb autorització de l'Owner, checksum correcte i zero files. Pendent crear el rol d'aplicació separat amb CONNECT a cluedo, USAGE a public i SELECT/INSERT/UPDATE/DELETE sobre games; no propietari ni rol de migració. Secret exclusivament a Render, mai Git ni xat.
 3. Amb el backend compatible a main, configurar `PERSISTENCE_DRIVER=postgres` i `POSTGRES_URL` simultàniament en Render backend, no a les UI. No configurar `POSTGRES_MIGRATION_URL` al runtime. El canvi de configuració pot provocar un desplegament; confirmar abans. Comprovar /health, crear partida sintètica autoritzada i verificar persistència/reconnexió i salut després del deploy. No fer crides OpenAI amb cost.
 4. Si hi ha escriptures PostgreSQL noves, no tornar al fitxer SQLite antic: cal recuperació coherent i verificar versions. Abans d'activar, el rollback consisteix a continuar SQLite. No eliminar SQLite ni historial Git.
 
