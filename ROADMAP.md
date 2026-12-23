@@ -48,7 +48,7 @@ La documentació actual descriu SQLite, backend + player-ui + master-ui, game ID
 | --- | --- | --- | --- | ---: | ---: | --- |
 | 1 | AUTH — Autenticació del Master | `epic:auth` | P0 | 1/6 | 17% | Disseny completat; implementació pendent |
 | 1 | GAME — Multipartida i cicle de vida | `epic:multigame` | P0 | 1/9 | 11% | Auditoria completada; implementació pendent |
-| 2 | INFRA — Infraestructura i persistència | `epic:infrastructure` | P0 | 3/8 | 38% | Inventari, decisió i migració a PostgreSQL completats |
+| 2 | INFRA — Infraestructura i persistència | `epic:infrastructure` | P0 | 3/8 | 38% | PostgreSQL actiu; disseny d’entorns documentat, separació operativa pendent |
 | 2 | SEC — Seguretat i privacitat | `epic:security` | P0 | 0/8 | 0% | Pendent de verificació |
 | 3 | OWNER — Owner UI i monitoratge | `epic:owner` | P0 | 0/8 | 0% | Pendent de verificació |
 | 4 | I18N — Internacionalització | `epic:i18n` | P1 | 0/8 | 0% | Pendent de verificació |
@@ -102,7 +102,7 @@ La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’ha
 - [x] **INFRA-01** — Inventariar recursos, desplegaments i límits actuals; establir pressupost i objectius operatius. Evidència: [inventari de Render, Neon, límits i pressupost](docs/infrastructure-inventory.md), 2026-12-23. Tres serveis Free; SQLite efímer; pressupost actual sense ampliacions no aprovades. Objectius operatius inicials proposats; verificacions de migració, càrrega, factura/quotes reals i recuperació pendents.
 - [x] **INFRA-02** — Comparar SQLite i PostgreSQL, incloent concurrència, migracions, cost i persistència; documentar la decisió. Evidència: [decisió PostgreSQL/Neon i comparativa](docs/persistence-architecture.md), 2026-12-23. Aprovada per l'Owner; inventari completat a INFRA-01 i migració pendent.
 - [x] **INFRA-03** — Implementar l’estratègia de persistència seleccionada amb migracions i compatibilitat amb les partides existents. Evidència: [migració i validació](docs/postgres-migration.md), [PR #194](https://github.com/Villadev/cluedo-ai/pull/194), 2026-12-23. PostgreSQL actiu a Render; salut, creació/lectura de partida, incorporació i reconnexió de jugador verificades i escriptures confirmades a Neon. Adaptador SQLite legacy validat; no s'han importat dades reals per decisió de l’Owner.
-- [ ] **INFRA-04** — Definir entorns local, preproducció i producció; separar configuració, dades i secrets.
+- [ ] **INFRA-04** — Definir entorns local, preproducció i producció; separar configuració, dades i secrets. En curs: [disseny i matriu d’entorns](docs/environment-separation.md), 2026-12-23. Owner aprova només definir ara; preproducció inactiva, separació efectiva de configuració i secrets i validació pendents.
 - [ ] **INFRA-05** — Fer robusta la concurrència de generació, cues i backpressure, sense prometre una capacitat no mesurada.
 - [ ] **INFRA-06** — Configurar health checks, mètriques d’infraestructura i alertes bàsiques.
 - [ ] **INFRA-07** — Definir còpies de seguretat, recuperació i caducitat alineades amb la política de dades; testar restauració.
@@ -248,3 +248,5 @@ La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’ha
 
 - 2026-12-23 — INFRA-03 (segon increment): motor asíncron i selector explícit de persistència, regressió REST/Socket.IO amb SQLite legacy i PostgreSQL 17 local, recuperació i cancel·lació. Esquema 001 aplicat a Neon production amb autorització explícita i zero partides verificades. Mantenim SQLite per defecte; credencial d’aplicació, activació de Neon a Render i comprovacions operatives encara pendents.
 - 2026-12-23 — INFRA-03 (tancament): PR #194 fusionada per l’Owner; backend, player i master desplegats correctament a Render. PostgreSQL 17/Neon actiu amb rol d’aplicació separat. /health correcte, partida sintètica creada i llegida, incorporació i reconnexió des de player-ui i canvi de versió 1 a 2 verificat a Neon. No s'ha iniciat la generació d'IA. Les proves de càrrega, alertes i recuperació operativa continuen a INFRA-05/06/07/08.
+
+- 2026-12-23 — INFRA-04 (disseny): definits desenvolupament, preproducció i producció, contractes d’URL, persistència, secrets i portes d’activació. L’Owner decideix ajornar activació de staging; no es creen serveis ni es modifica producció. [Disseny i riscos](docs/environment-separation.md). El percentatge no canvia fins a completar la separació efectiva.
