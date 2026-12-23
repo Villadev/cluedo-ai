@@ -8,10 +8,11 @@ export const GameStates: Record<GameState, GameState> = {
   FINISHED: 'FINISHED'
 };
 
-export type GenerationPhase = 'IDLE' | 'SKELETON' | 'CHARACTERS' | 'NARRATIVES' | 'CLUES' | 'RELATIONS_MATRIX' | 'RECOVERY' | 'DONE' | 'FAILED';
+export type GenerationPhase = 'IDLE' | 'QUEUED' | 'SKELETON' | 'CHARACTERS' | 'NARRATIVES' | 'CLUES' | 'RELATIONS_MATRIX' | 'RECOVERY' | 'DONE' | 'FAILED';
 
 export const GenerationPhases: Record<GenerationPhase, GenerationPhase> = {
   IDLE: 'IDLE',
+  QUEUED: 'QUEUED',
   SKELETON: 'SKELETON',
   CHARACTERS: 'CHARACTERS',
   NARRATIVES: 'NARRATIVES',
@@ -266,6 +267,7 @@ export interface PublicGameView {
   updatedAt: string;
   nextSequenceId: number;
   // Generation Phase Metadata
+  generationActive?: boolean;
   generationPhase?: GenerationPhase;
   generationStepStartedAt?: number;
   generationAttempts?: number;

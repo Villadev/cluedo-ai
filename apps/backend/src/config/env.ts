@@ -9,6 +9,8 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
   CORS_ORIGIN: z.string().default('http://localhost:4200,http://localhost:4300,https://backend-veq8.onrender.com,https://player-ui.onrender.com,https://master-ui.onrender.com'),
   OPENAI_API_KEY: z.string().min(1, 'OPENAI_API_KEY és obligatori'),
+  GENERATION_MAX_CONCURRENT: z.coerce.number().int().positive().default(1),
+  GENERATION_MAX_QUEUED: z.coerce.number().int().nonnegative().default(3),
   GENERATION_STEP_TIMEOUT_MS: z.coerce.number().int().positive().default(90000),
   GENERATION_GLOBAL_TIMEOUT_MS: z.coerce.number().int().positive().default(600000),
   GENERATION_CHARACTER_BATCH_SIZE: z.coerce.number().int().positive().default(4),

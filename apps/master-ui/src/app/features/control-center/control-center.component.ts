@@ -77,6 +77,7 @@ export class ControlCenterComponent implements OnInit, OnDestroy {
   protected readonly winnerType = signal<string | null>(null);
   protected readonly playerStatus = signal<PlayerStatus[]>([]);
   protected readonly generationProgress = signal<GenerationProgress | null>(null);
+  protected readonly generationActive = signal<boolean | undefined>(undefined);
   protected readonly generationError = signal<string | null>(null);
   protected readonly solutionStatus = signal<string>('Pendent de generar');
   protected readonly caseSolution = signal<SolutionResponse | null>(null);
@@ -99,6 +100,7 @@ export class ControlCenterComponent implements OnInit, OnDestroy {
   ];
 
   private readonly phaseLabels: Record<string, string> = {
+    'QUEUED': 'Esperant un torn de generació',
     'SKELETON': 'Creant esquelet del cas',
     'CHARACTERS': 'Generant personatges',
     'NARRATIVES': 'Escrivint narratives',
@@ -110,7 +112,9 @@ export class ControlCenterComponent implements OnInit, OnDestroy {
 
   protected readonly progressLabel = computed(() => {
     const p = this.generationProgress();
+    if (this.generationActive() === false) return 'Generació interrompuda. Pots reprendre-la.';
     if (!p) return 'Generant Cas...';
+    if (p.phase === 'QUEUED') return this.phaseLabels['QUEUED'];
     const label = this.phaseLabels[p.phase] || p.phase;
     return `${label} (Intent ${p.attempt})`;
   });
@@ -209,6 +213,10 @@ export class ControlCenterComponent implements OnInit, OnDestroy {
       this.playersCount.set(payload.playersCount);
     }
 
+    if (typeof payload.generationActive === 'boolean') {
+      this.generationActive.set(payload.generationActive);
+    }
+
     if (payload.generationPhase !== undefined) {
         this.generationProgress.set({
             phase: payload.generationPhase,
@@ -249,6 +257,14 @@ export class ControlCenterComponent implements OnInit, OnDestroy {
           if (response.data.generationModel) this.generationModel.set(response.data.generationModel);
           this.winnerType.set(response.data.winnerType);
           this.generationError.set(response.data.generationError || null);
+          this.generationActive.set(response.data.generationActive);
+          if (response.data.generationPhase) {
+            this.generationProgress.set({
+              phase: response.data.generationPhase,
+              attempt: response.data.generationAttempts ?? 1,
+              elapsedMs: 0
+            });
+          }
           this.playersCount.set(response.data.playersCount || 0);
           if (response.data.playerStatus) {
             this.playerStatus.set(response.data.playerStatus);
@@ -340,12 +356,35 @@ export class ControlCenterComponent implements OnInit, OnDestroy {
       next: (response: any) => {
         if (!response.success) {
           this.error.set(response.error || 'Error en iniciar la partida');
+        } else {
+          this.fetchInitialGameData(id);
         }
         this.loading.set(false);
       },
       error: (err: any) => {
-        this.error.set('Error en el servidor en iniciar la partida');
+        this.error.set(err.status === 429
+          ? 'La cua de generació està plena. Torna-ho a provar més endavant.'
+          : 'Error en el servidor en iniciar la partida');
         this.loading.set(false);
+      }
+    });
+  }
+
+  protected cancelGeneration(): void {
+    const id = this.gameId();
+    if (!id || this.loading()) return;
+    this.loading.set(true);
+    this.error.set(null);
+    this.gameApiService.cancelGeneration(id).subscribe({
+      next: response => {
+        if (response.success) this.fetchInitialGameData(id);
+        else this.error.set(response.error || 'No s’ha pogut cancel·lar la generació.');
+        this.loading.set(false);
+      },
+      error: () => {
+        this.error.set('No s’ha pogut cancel·lar la generació. Actualitza l’estat de la partida.');
+        this.loading.set(false);
+        this.fetchInitialGameData(id);
       }
     });
   }

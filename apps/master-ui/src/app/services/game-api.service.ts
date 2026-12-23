@@ -186,6 +186,7 @@ export interface GameStateInfo {
   generationModel?: string;
   winnerType: WinnerType | null;
   playerStatus?: PlayerStatus[];
+  generationActive?: boolean;
   generationPhase?: string;
   generationError?: string;
   generationAttempts?: number;
@@ -251,6 +252,10 @@ export class GameApiService {
 
   startGame(gameId: string): Observable<ApiResponse<PublicGameView>> {
     return this.http.post<ApiResponse<PublicGameView>>(`${this.baseUrl}/game/${gameId}/start`, {});
+  }
+
+  cancelGeneration(gameId: string): Observable<ApiResponse<PublicGameView>> {
+    return this.http.post<ApiResponse<PublicGameView>>(`${this.baseUrl}/game/${gameId}/generation/cancel`, {});
   }
 
   startPlaying(gameId: string): Observable<ApiResponse<PublicGameView>> {

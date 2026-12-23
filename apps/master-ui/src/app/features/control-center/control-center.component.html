@@ -99,9 +99,18 @@
                 (click)="startGame()" [loading]="loading()" [disabled]="loading()"></button>
             }
             @case ('GENERATING') {
-              <h3>Estem creant el misteri</h3>
+              <h3>{{ generationProgress()?.phase === 'QUEUED' && generationActive() !== false ? 'El misteri està en cua' : 'Preparació del misteri' }}</h3>
               <p>{{ progressLabel() }}</p>
-              <div class="generation-clock"><i class="pi pi-spin pi-spinner" aria-hidden="true"></i> Temps transcorregut: {{ formattedElapsed() }}</div>
+              @if (generationActive() === false) {
+                <button pButton type="button" class="primary-action" label="Reprendre la generació" icon="pi pi-refresh"
+                  (click)="startGame()" [loading]="loading()" [disabled]="loading()"></button>
+              } @else {
+                <div class="generation-clock"><i class="pi pi-spin pi-spinner" aria-hidden="true"></i> Temps transcorregut: {{ formattedElapsed() }}</div>
+              }
+              @if (generationActive() !== undefined) {
+                <button pButton type="button" label="Aturar la generació" icon="pi pi-times" severity="secondary" [outlined]="true"
+                  (click)="cancelGeneration()" [disabled]="loading()"></button>
+              }
             }
             @case ('PLAYER_INFO') {
               <h3>El misteri està a punt</h3>
@@ -125,7 +134,7 @@
         </div>
       </section>
 
-      @if (gameState() === 'GENERATING' && generationProgress()) {
+      @if (gameState() === 'GENERATING' && generationProgress() && generationActive() !== false) {
         <app-generation-status-card [phase]="generationProgress()?.phase"
           [attempts]="generationProgress()?.attempt" [error]="generationError()"
           [hasSolution]="solutionStatus().includes('✔')"></app-generation-status-card>

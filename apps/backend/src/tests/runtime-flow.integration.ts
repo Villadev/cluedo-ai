@@ -32,6 +32,8 @@ test('REST + Socket.IO runtime: create, concurrency, recovery, clues, question, 
   const legacy = { ...gameFor(3), id: 'legacy-fixture' };
   try {
     process.env.PERSISTENCE_DRIVER = postgres ? 'postgres' : 'sqlite';
+    process.env.GENERATION_MAX_CONCURRENT = '1';
+    process.env.GENERATION_MAX_QUEUED = '1';
     process.env.DATABASE_URL = sqliteFile;
     if (postgres) {
       const url = process.env.TEST_POSTGRES_URL;
@@ -178,7 +180,50 @@ test('REST + Socket.IO runtime: create, concurrency, recovery, clues, question, 
         assert.equal((await state(game.id)).state, 'LOBBY');
         assert.equal((await gameStore.getById(game.id))?.generationCheckpoint, undefined);
       } finally { victim.mock.restore(); basic.mock.restore(); }
-      await request('/', 'DELETE');
+      // Three independent games: a running fixture, a FIFO waiter, and a rejected
+      // request. No extra OpenAI transport calls or lobby mutations on saturation.
+      const queued = await request<PublicGameView>('/', 'POST', { name: 'Cua fixture' });
+      const overflow = await request<PublicGameView>('/', 'POST', { name: 'Excés fixture' });
+      for (const id of [game.id, queued.id, overflow.id]) {
+        for (const name of names.slice(0, 2)) await request('/' + id + '/join', 'POST', { name });
+      }
+      let releaseQueue!: (value: []) => void;
+      let calls = 0;
+      const queueVictim = mock.method(AIService.prototype, 'generateVictimName', async () => 'Víctima fictícia');
+      const queueBasic = mock.method(AIService.prototype, 'generateBasicCharacters', async () => {
+        calls++;
+        return new Promise<[]>(resolve => { releaseQueue = resolve; });
+      });
+      try {
+        await request('/' + game.id + '/start', 'POST');
+        await waitUntil(async () => calls === 1);
+        await request('/' + queued.id + '/start', 'POST');
+        const queuedState = await state(queued.id);
+        assert.equal(queuedState.generationPhase, 'QUEUED');
+        assert.equal(queuedState.generationActive, true);
+        assert.equal(calls, 1);
+        const duplicate = await fetch(base + '/game/' + queued.id + '/start', { method: 'POST' });
+        assert.equal(duplicate.status, 409);
+        const rejected = await fetch(base + '/game/' + overflow.id + '/start', { method: 'POST' });
+        assert.equal(rejected.status, 429);
+        const untouched = await state(overflow.id);
+        assert.equal(untouched.state, 'LOBBY');
+        assert.equal(untouched.players.length, 2);
+        await request('/' + queued.id + '/generation/cancel', 'POST');
+        assert.equal((await state(queued.id)).state, 'LOBBY');
+        assert.equal((await state(queued.id)).players.length, 4);
+        assert.equal((await state(queued.id)).generationActive, false);
+        await request('/' + overflow.id + '/start', 'POST');
+        assert.equal((await state(overflow.id)).generationPhase, 'QUEUED');
+        await request('/', 'DELETE');
+        releaseQueue([]);
+        assert.equal(calls, 1);
+      } finally {
+        gameEngine.getOrchestrator().cancelAll();
+        releaseQueue?.([]);
+        queueVictim.mock.restore();
+        queueBasic.mock.restore();
+      }
       assert.deepEqual(await request('/'), []);
     } finally {
       sockets.forEach(socket => socket.disconnect());

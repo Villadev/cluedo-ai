@@ -24,6 +24,8 @@ No exposeu checkpoints, solucions anticipades ni dades de depuració a la vista 
 
 Consulteu `apps/backend/.env.example` i `apps/backend/src/config/env.ts`. Es poden configurar límits de tokens per fase, mida i concurrència de lots i timeouts per pas i globals. Per defecte són 90 segons per pas i 600 segons globals.
 
+Per defecte el backend admet un cas en execució i fins a tres en espera (`GENERATION_MAX_CONCURRENT` / `GENERATION_MAX_QUEUED`). L'espera és `QUEUED` dins de `GENERATING`, no consumeix el timeout global, i una cua plena respon 429 sense modificar la partida. El Master pot aturar la generació conservant el lobby i reprendre una generació interrompuda. Consulteu [INFRA-05](generation-concurrency.md) per als contractes, riscos i límits operatius.
+
 La IA utilitza reintents acotats (fins a tres en les fases que ho especifiquen) i pot ampliar el pressupost davant una resposta truncada. L'SDK no afegeix reintents ocults. Els errors d'autenticació/configuració no s'han de tractar com a errors transitoris. El límit de reparacions globals és independent dels reintents per petició.
 
 La telemetria suma peticions reals sense duplicar mesures de l'orquestrador. El consum inclou intents fallits quan l'API retorna usage; si no hi ha usage, el consum queda indeterminat.
