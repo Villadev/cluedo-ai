@@ -6,6 +6,10 @@ Cluedo AI is a multiplayer narrative mystery game. An AI narrator creates and na
 
 See [ROADMAP.md](ROADMAP.md) for the approved commercial vision, ordered phases, stable task IDs, dependencies and live progress. Do not treat roadmap targets as existing functionality. The initial release prioritizes free adoption and no platform-funded user inference. It targets Master authentication (one active game per Master), anonymous/temporary participants, game isolation and deletion after completion/abandonment with minimal aggregate statistics, an Owner SPA through protected backend APIs, Catalan/Spanish/English localization, a town-based automatic creation wizard and a public website. ChatGPT plan usage is the final feasibility/integration phase and is not guaranteed. Monetization and advanced personalization are deferred until after adoption. Consult and update the roadmap as part of each applicable PR (see AGENTS.md).
 
+## Authentication architecture (approved design, not implemented)
+
+See [AUTH-01 — Authentication architecture](docs/authentication-architecture.md). Clerk is the selected identity provider, with a dedicated application and separate development/production instances for Cluedo AI; no user or session sharing with other products. Master and Owner have accounts; Player stays anonymous with temporary game sessions. Business user IDs, roles, permissions and game ownership are controlled by the backend and its own database. The current SQLite persistence and existing gameplay remain unchanged until the corresponding implementation tasks are approved and validated.
+
 ## Workspace
 
 This is a pnpm monorepo with packages under `apps/*`:
