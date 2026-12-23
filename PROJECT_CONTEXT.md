@@ -14,6 +14,10 @@ See [AUTH-01 — Authentication architecture](docs/authentication-architecture.m
 
 See [INFRA-02 — Persistence architecture](docs/persistence-architecture.md). PostgreSQL managed by Neon is the selected target, with an independent project for Cluedo AI and isolated environments. Keep game payloads in JSONB alongside relational ownership, lifecycle and version fields; accounts, participant sessions and minimal statistics are introduced by their respective tasks. Use versioned SQL migrations and an asynchronous persistence layer. Coordinate INFRA-01/03 before GAME-02. INFRA-03 was merged and the authorized production transition to Neon verified on 2026-12-23; SQLite remains the default for local/legacy compatibility. INFRA-03 wires an asynchronous version-checked repository into the game engine, case orchestration, HTTP and WebSocket paths. The selected driver is explicit (SQLite by default; PostgreSQL via PERSISTENCE_DRIVER=postgres and POSTGRES_URL). Migrations are explicit; no automatic fallback. See [migration status and validation](docs/postgres-migration.md). The Neon connector is an operational aid, not a substitute for repository migrations.
 
+## Backup and recovery (INFRA-07)
+
+See [INFRA-07](docs/backup-recovery-retention.md): Neon Free has a verified six-hour configured PITR window, with no scheduled backups or snapshots currently configured. This is not a disaster recovery guarantee. Restore to an isolated branch before considering production recovery, and coordinate expiration and purging with GAME-06/07/08 and SEC-01/06. No automatic purge or new backup service is enabled; restoration exercise pending.
+
 ## Environment separation (design approved, not active)
 
 See [INFRA-04](docs/environment-separation.md). Development, staging and production have a defined configuration, database and credential isolation contract; staging activation is deferred by Owner decision. Current UI REST/Socket.IO and Master invitation URLs are hard-coded to production even in local builds: do not exercise live games as tests. Actual configuration separation and staging validation remain pending; production on Render/Neon is unchanged.
