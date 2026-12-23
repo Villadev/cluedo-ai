@@ -48,7 +48,7 @@ La documentació actual descriu SQLite, backend + player-ui + master-ui, game ID
 | --- | --- | --- | --- | ---: | ---: | --- |
 | 1 | AUTH — Autenticació del Master | `epic:auth` | P0 | 1/6 | 17% | Disseny completat; implementació pendent |
 | 1 | GAME — Multipartida i cicle de vida | `epic:multigame` | P0 | 1/9 | 11% | Auditoria completada; implementació pendent |
-| 2 | INFRA — Infraestructura i persistència | `epic:infrastructure` | P0 | 4/8 | 50% | PostgreSQL actiu; cua de generació acotada; separació operativa pendent |
+| 2 | INFRA — Infraestructura i persistència | `epic:infrastructure` | P0 | 4/8 | 50% | PostgreSQL actiu; cua acotada; monitoratge i separació operativa pendents |
 | 2 | SEC — Seguretat i privacitat | `epic:security` | P0 | 0/8 | 0% | Pendent de verificació |
 | 3 | OWNER — Owner UI i monitoratge | `epic:owner` | P0 | 0/8 | 0% | Pendent de verificació |
 | 4 | I18N — Internacionalització | `epic:i18n` | P1 | 0/8 | 0% | Pendent de verificació |
@@ -104,7 +104,7 @@ La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’ha
 - [x] **INFRA-03** — Implementar l’estratègia de persistència seleccionada amb migracions i compatibilitat amb les partides existents. Evidència: [migració i validació](docs/postgres-migration.md), [PR #194](https://github.com/Villadev/cluedo-ai/pull/194), 2026-12-23. PostgreSQL actiu a Render; salut, creació/lectura de partida, incorporació i reconnexió de jugador verificades i escriptures confirmades a Neon. Adaptador SQLite legacy validat; no s'han importat dades reals per decisió de l’Owner.
 - [ ] **INFRA-04** — Definir entorns local, preproducció i producció; separar configuració, dades i secrets. En curs: [disseny i matriu d’entorns](docs/environment-separation.md), 2026-12-23. Owner aprova només definir ara; preproducció inactiva, separació efectiva de configuració i secrets i validació pendents.
 - [x] **INFRA-05** — Fer robusta la concurrència de generació, cues i backpressure, sense prometre una capacitat no mesurada. Evidència: [cua FIFO acotada, contractes i validació](docs/generation-concurrency.md), 2026-12-23. 44 proves correctes amb PostgreSQL 17 local, regressió REST/Socket.IO amb SQLite i PostgreSQL, typecheck i builds backend/Master correctes; capacitat real i coordinació distribuïda pendents.
-- [ ] **INFRA-06** — Configurar health checks, mètriques d’infraestructura i alertes bàsiques.
+- [ ] **INFRA-06** — Configurar health checks, mètriques d’infraestructura i alertes bàsiques. En curs: [sondes, mètriques, alertes i activació](docs/infrastructure-monitoring.md), 2026-12-23. Sonda HTTP lleugera, diagnòstic de persistència acotat i mètriques REST agregades implementades a la PR; [CI de codi correcte](https://github.com/Villadev/cluedo-ai/actions/runs/51438580094) (typecheck, proves, regressió SQLite/PostgreSQL i build). Configuració efectiva de Render i verificació de notificacions pendents.
 - [ ] **INFRA-07** — Definir còpies de seguretat, recuperació i caducitat alineades amb la política de dades; testar restauració.
 - [ ] **INFRA-08** — Actualitzar CI/CD i documentació; executar proves de concurrència i desplegament en entorn autoritzat.
 

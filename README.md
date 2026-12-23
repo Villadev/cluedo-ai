@@ -35,7 +35,8 @@ pnpm --filter @cluedo/master-ui start
 | --- | --- |
 | API | http://localhost:3000 |
 | Swagger | http://localhost:3000/api-docs |
-| Health check | http://localhost:3000/health |
+| Persistence health check | http://localhost:3000/health |
+| HTTP process health check | http://localhost:3000/health/live |
 | Player | http://localhost:4200 |
 | Master | http://localhost:4300 |
 
@@ -91,6 +92,7 @@ Each service has an app-specific Dockerfile using the repository root as the bui
 - [PostgreSQL migration (INFRA-03)](docs/postgres-migration.md): versioned schema, adapter, tooling, validation and production cutover evidence.
 - [Environment separation (INFRA-04)](docs/environment-separation.md): approved environment design, current local-to-production risk, isolation requirements and deferred staging activation.
 - [Generation concurrency (INFRA-05)](docs/generation-concurrency.md): bounded FIFO admission, cancellation, backpressure and operational limits.
+- [Infrastructure monitoring (INFRA-06)](docs/infrastructure-monitoring.md): health endpoints, metrics, alert thresholds and activation runbook.
 - [AI generation](docs/generation-luna.md): model selection, generation pipeline, recovery, cost and validation.
 
 Changes should be made on dedicated branches from `main` and submitted through pull requests.
