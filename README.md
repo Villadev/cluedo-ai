@@ -39,7 +39,7 @@ pnpm --filter @cluedo/master-ui start
 | Player | http://localhost:4200 |
 | Master | http://localhost:4300 |
 
-Check each frontend's environment configuration if the API or socket URL needs to point at a different backend.
+**Important:** The current frontend REST/Socket.IO and Master invitation URLs are hard-coded to production, including local Angular runs. Do not exercise local UIs against live games for testing. Use fixture-based tests or explicitly isolated configurations until INFRA-04 is implemented. See [environment separation](docs/environment-separation.md).
 
 ## Validation
 
@@ -89,6 +89,7 @@ Each service has an app-specific Dockerfile using the repository root as the bui
 - [Infrastructure inventory (INFRA-01)](docs/infrastructure-inventory.md): verified Render resources, Free plan limitations, current budget and operational targets.
 - [Persistence decision (INFRA-02)](docs/persistence-architecture.md): selected PostgreSQL/Neon architecture and production-safe migration plan; cutover completed under INFRA-03.
 - [PostgreSQL migration (INFRA-03)](docs/postgres-migration.md): versioned schema, adapter, tooling, validation and production cutover evidence.
+- [Environment separation (INFRA-04)](docs/environment-separation.md): approved environment design, current local-to-production risk, isolation requirements and deferred staging activation.
 - [AI generation](docs/generation-luna.md): model selection, generation pipeline, recovery, cost and validation.
 
 Changes should be made on dedicated branches from `main` and submitted through pull requests.
