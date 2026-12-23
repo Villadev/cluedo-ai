@@ -1,20 +1,41 @@
-# Cluedo AI - Project Context
+# Cluedo AI — Project context
 
-This repository is a pnpm monorepo with one backend and two Angular frontends.
+Cluedo AI is a multiplayer narrative mystery game. An AI narrator creates and narrates a fictional investigation; players must deduce the culprit, weapon and crime location. The master supervises the game from a separate UI.
 
-## Global rules
+## Workspace
 
-- Single active game only (`MAIN_GAME`).
-- 3-15 players.
-- Players join only while game is `WAITING`.
-- Exactly one card is assigned per player on game start.
-- State transitions: `WAITING -> STARTED -> FINISHED`.
-- Backend is the single source of truth.
-- Real-time communication is done through Socket.IO.
+This is a pnpm monorepo with packages under `apps/*`:
 
-## Workspace layout
+| Application | Responsibility |
+| --- | --- |
+| `apps/backend` | Express API, authoritative game engine, case generation, SQLite persistence, Socket.IO transport and Swagger |
+| `apps/player-ui` | Angular player experience: join/recover a session, private character information, chats, clues, detective notebook, accusations and final solution |
+| `apps/master-ui` | Angular control center: lobby settings, generation progress, participants, game tracking, manual clue publication, timelines, solution and debugging |
 
-- `apps/backend`: Express + Prisma + Socket.IO backend.
-- `apps/player-ui`: Player-facing Angular app.
-- `apps/master-ui`: Master dashboard Angular app.
-- `libs/types`: Shared strict domain types consumed by all apps.
+The frontend applications use Angular 21, RxJS, PrimeNG and Socket.IO Client. TypeScript contracts are defined in the applications (backend domain contracts: `apps/backend/src/types/game.types.ts`), not in a `libs/types` workspace.
+
+## Game rules and lifecycle
+
+* The backend is the source of truth. Different game IDs can be stored, created and retrieved; do not assume one global `MAIN_GAME`. This is not a claim that account-based multi-tenancy or authorization has been implemented.
+* The engine accepts up to 17 lobby players and requires at least two players to start a new game. It adds NPCs as necessary to reach four suspects. The separate live-generation benchmark supports 3–15 participants.
+* Players may join only in `LOBBY`. The master can set rounds, difficulty (`easy`, `medium`, `hard`, `extreme`) and generation model before generation.
+* Main lifecycle: `LOBBY → GENERATING → PLAYER_INFO → PLAYING → FINISHED`. Failed or interrupted generation can be retried; reset is a separate operation.
+* Each participant receives a character. The case includes an external victim, culprit, weapon, crime location, crime window, motives and alibis. Clues reveal authorized facts as rounds advance.
+* The master can publish a clue early while playing. Publication is tied to the clue ID; automatic disclosure skips already-published clues.
+* Questions, turns, accusations, cooldowns and final resolution are enforced by the engine, not by frontend state.
+
+## Persistence and communication
+
+`DbService` uses SQLite via `better-sqlite3`. `GameStoreService` stores game payloads as JSON in the `games` table, keyed by game ID; `DATABASE_URL` is a filesystem path (default: `game.db` in the backend process working directory).
+
+Game and player recovery codes allow session resolution (UUIDs are also supported). REST endpoints are mounted under `/game`; Swagger is at `/api-docs`. Socket.IO provides game-scoped events, question queues, synchronization and chat delivery. Keep private data and generation diagnostics out of player-facing views.
+
+## AI generation
+
+The backend selects case facts and avoids recent repetitions where possible. AI generates the victim name and character text; the current orchestrator builds a simplified deterministic character plan, then generates narratives and round clues. A semantic review and deterministic checks precede finalization.
+
+Case generation supports a per-game selection of `gpt-6-luna` or `gpt-6.2-sol`, falling back to the server's `OPENAI_MODEL`. The live narrator uses the server setting. See [generation documentation](docs/generation-luna.md) for detailed behavior, recovery and testing.
+
+## Development
+
+See [AGENTS.md](AGENTS.md) for engineering standards and Git workflow and [README.md](README.md) for local setup and validation. All user-facing content is Catalan; source identifiers are English. Confirm current behavior in the source before modifying any rule.

@@ -1,98 +1,70 @@
-# cluedo-ai
+# Cluedo AI
 
-Monorepo project for a real-time Cluedo game with one backend and two Angular frontends.
+A real-time multiplayer narrative mystery game with AI-generated cases and a human master control center. Player-facing content is in Catalan.
 
-## Tech stack
+## Stack and workspace
 
-- pnpm workspaces
-- Backend: Node.js 20, Express, Prisma, SQLite, Socket.IO, TypeScript strict
-- Frontends: Angular (player-ui, master-ui), TypeScript strict
-- Shared contracts: `@cluedo/types`
+- pnpm workspaces (`apps/*`); TypeScript.
+- `apps/backend`: Node.js, Express, SQLite (`better-sqlite3`), Socket.IO, Zod, OpenAI SDK and Swagger.
+- `apps/player-ui`: Angular 21 player app.
+- `apps/master-ui`: Angular 21 master dashboard.
 
-## Workspace layout
+Use a supported Node version for Angular 21 and native SQLite dependencies (Node 22 is used in backend CI; the application Dockerfiles use Node 24), and pnpm 9.15.2. Native SQLite installation may require Python, make and a C++ compiler.
 
-- `apps/backend`
-- `apps/player-ui`
-- `apps/master-ui`
-- `libs/types`
+## Local setup
 
-## Install
+From the repository root:
 
-```bash
+```sh
+corepack enable
 pnpm install
+cp apps/backend/.env.example apps/backend/.env
 ```
 
-## Prisma migrate and seed
+Edit `apps/backend/.env` locally. Set `OPENAI_API_KEY` to an authorized API key and configure `CORS_ORIGIN=http://localhost:4200,http://localhost:4300`. Never commit credentials. The backend creates its SQLite table automatically; no Prisma migration or seed is required. Set `DATABASE_URL` to a persistent SQLite file path if needed; otherwise the backend uses `game.db` relative to its working directory.
 
-```bash
-pnpm --filter @cluedo/backend prisma:migrate
-pnpm --filter @cluedo/backend prisma:seed
-```
+Start the applications in separate terminals at the repository root:
 
-## Run backend
-
-```bash
+```sh
 pnpm --filter @cluedo/backend dev
-```
-
-Backend runs on `http://localhost:3000` by default.
-
-## Run Angular apps
-
-Player UI:
-
-```bash
 pnpm --filter @cluedo/player-ui start
-```
-
-Master UI:
-
-```bash
 pnpm --filter @cluedo/master-ui start
 ```
 
-- Player UI default: `http://localhost:4200`
-- Master UI default: `http://localhost:4300`
+| Service | Local address |
+| --- | --- |
+| API | http://localhost:3000 |
+| Swagger | http://localhost:3000/api-docs |
+| Health check | http://localhost:3000/health |
+| Player | http://localhost:4200 |
+| Master | http://localhost:4300 |
 
-## Build all workspaces
+Check each frontend's environment configuration if the API or socket URL needs to point at a different backend.
 
-```bash
+## Validation
+
+From the root:
+
+```sh
+pnpm typecheck
+pnpm --filter @cluedo/backend test
 pnpm build
 ```
 
-## Docker local reference
+The backend CI workflow runs typecheck, fixture-based tests and build using Node 22. Lint scripts are currently placeholders, not actual configured linters. Run affected Angular production builds to validate frontend template compilation.
 
-```bash
-docker compose up --build
-```
+Live model benchmarks consume API credits and are not part of the default test suite. See [generation documentation](docs/generation-luna.md).
 
-`docker-compose.yml` is optional and intended for local development.
+## Docker and deployment
 
-## Railway deployment steps
+The root `docker-compose.yml` is a local reference for the three services. Supply backend credentials and allowed frontend origins via a secure environment configuration before starting; the compose file does not inject the required API key by default. Persist the SQLite database outside the ephemeral container filesystem.
 
-1. Create a Railway project and connect this repository.
-2. Create three Railway services pointing to:
-   - `apps/backend`
-   - `apps/player-ui`
-   - `apps/master-ui`
-3. For backend, set environment variables:
-   - `PORT=3000`
-   - `CORS_ORIGIN=<player-ui-url>,<master-ui-url>`
-4. Run one-time backend release commands:
-   - `pnpm --filter @cluedo/backend prisma:migrate`
-   - `pnpm --filter @cluedo/backend prisma:seed`
-5. Deploy each service using its app Dockerfile.
+Each service has an app-specific Dockerfile using the repository root as the build context. Frontend containers serve the built Angular applications through Nginx. Configure each deployment's backend URL, CORS origins, port, secure OpenAI credentials and durable database path. The current backend environment defaults include Render frontend domains; confirm live service settings with the deployment provider instead of assuming the defaults.
 
-## Game rules enforced by backend
+## Project documentation
 
-- Only one active game (`MAIN_GAME`)
-- 3 to 15 players
-- Join allowed only in `WAITING`
-- Start allowed only with at least 3 players
-- Each player receives exactly one random card on start
-- Valid state flow: `WAITING -> STARTED -> FINISHED`
-- Real-time events:
-  - `player_joined`
-  - `game_started`
-  - `player_assigned_card`
-  - `game_state_updated`
+- [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md): architecture, state machine and game rules.
+- [AGENTS.md](AGENTS.md): engineering conventions and mandatory Git/PR workflow.
+- [AI generation](docs/generation-luna.md): model selection, generation pipeline, recovery, cost and validation.
+
+Changes should be made on dedicated branches from `main` and submitted through pull requests.

@@ -24,6 +24,17 @@ All **user-facing content MUST be written in Catalan**, including:
 
 The codebase itself is written in **English**.
 
+Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for the current domain model, [README.md](README.md) for setup and [generation documentation](docs/generation-luna.md) for the AI pipeline. Verify documentation against the current implementation before changing behavior.
+
+## Git workflow
+
+* Start each new development task from the latest `main` on `Villadev/cluedo-ai`.
+* Work on a dedicated `feature/`, `fix/`, `refactor/`, `chore/` or `docs/` branch.
+* Keep commits focused; run relevant tests, typechecks and builds. Report checks that could not be run.
+* Push the branch, open a pull request targeting `main`, and return its URL. For review or CI fixes, update the existing PR branch.
+* Do not commit directly to `main`, merge PRs, deploy to production or run paid live AI tests without explicit authorization.
+* Update the affected documentation whenever behavior, contracts or architecture change.
+
 ---
 
 # 1️⃣ Backend Rules (Node.js + LLM Integration)
@@ -37,6 +48,7 @@ Technologies:
 * TypeScript
 * OpenAI SDK
 * Swagger / OpenAPI
+* SQLite (`better-sqlite3`), Zod and Socket.IO
 
 The backend is responsible for:
 
@@ -55,14 +67,17 @@ The backend is responsible for:
 The backend must follow this structure:
 
 ```
-backend/src
+apps/backend/src/
 
 routes/
 controllers/
 services/
+engine/
 game/
 ai/
 config/
+websocket/
+types/
 ```
 
 Responsibilities:
@@ -70,16 +85,19 @@ Responsibilities:
 routes → API endpoints
 controllers → HTTP layer
 services → business logic
-game → game engine logic
-ai → OpenAI integration
+engine → authoritative game engine and state transitions
+game → deterministic case facts, seed and validation
+ai → OpenAI gateway and generation contracts
 config → environment configuration
+websocket → real-time transport and synchronization
+types → domain and view contracts
 
 Rules:
 
 * Controllers must remain **thin**
 * Business logic belongs in **services**
-* Game logic belongs in **game/**
-* AI calls must be centralized in **ai/**
+* Runtime game logic belongs in **engine/**; deterministic case helpers in **game/**
+* Use **services/AIService.ts** and **services/case-orchestrator.service.ts** for AI workflows; keep transport and contracts in **ai/**
 
 Never mix these responsibilities.
 
@@ -146,7 +164,7 @@ Agents must **never introduce changes that break Swagger**.
 
 ## LLM Integration Rules
 
-All interactions with OpenAI must be handled inside the **ai/** module.
+Centralize OpenAI transport in **ai/openai-gateway.ts** and use **services/AIService.ts** for prompt construction and orchestration-facing methods. Do not duplicate model calls in controllers or frontends.
 
 Rules:
 
@@ -169,7 +187,7 @@ user → player input
 
 The backend acts as the **deterministic game engine**.
 
-The AI agent is responsible **only for narrative generation**.
+The AI agent generates case content (including victim naming, character profiles, narratives, clues and semantic review) subject to backend-defined facts and validation. It does not own runtime game state.
 
 The AI must **never decide game state**.
 
@@ -182,7 +200,7 @@ Game state is controlled exclusively by backend logic.
 The backend determines:
 
 * the killer
-* the victim
+* the external victim constraint (the model may propose the name, validated by the backend)
 * the weapon
 * the location
 * player roles
@@ -219,15 +237,22 @@ The AI **must not change or invent game state**.
 
 ## Game Flow
 
-1. Players join the game
-2. Backend generates the murder case
-3. AI generates the introduction narrative
-4. Players receive secret information
-5. Players ask questions during their turn
-6. AI narrates responses
-7. Players investigate
-8. Players may make accusations
-9. The case is resolved
+1. `LOBBY`: players join; the master adjusts rounds, difficulty and generation model.
+2. `GENERATING`: the backend selects case facts and orchestrates generation, validation and recovery.
+3. `PLAYER_INFO`: players receive private character information.
+4. `PLAYING`: investigation proceeds with questions, chat, round clues and accusations.
+5. `FINISHED`: the case is resolved.
+
+Preserve per-game isolation, session recovery codes, chronological chat ordering and idempotent clue publication. The master may publish an unrevealed clue during play; the automatic round publication must not duplicate it.
+
+## Generation invariants
+
+* Preserve backend-selected culprit, weapon, location and crime window; generate a Catalan victim name distinct from participants.
+* Use the current model contract (`gpt-6-luna`, `gpt-6.2-sol`) and per-game model selection for case generation; do not assume that the live narrator uses the same model.
+* Preserve strict response contracts, checkpoint recovery, cancellation, bounded retries, semantic review and telemetry.
+* Retain deterministic authorization of facts and clue disclosure by round; avoid contradictions and premature solution leaks.
+* Keep private case data, checkpoints and debugging information out of player-facing payloads.
+* Keep prompts lean and avoid unnecessary calls; fixture-based tests must not consume API credits.
 
 ---
 
