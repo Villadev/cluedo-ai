@@ -48,7 +48,7 @@ La documentació actual descriu SQLite, backend + player-ui + master-ui, game ID
 | --- | --- | --- | --- | ---: | ---: | --- |
 | 1 | AUTH — Autenticació del Master | `epic:auth` | P0 | 1/6 | 17% | Disseny completat; implementació pendent |
 | 1 | GAME — Multipartida i cicle de vida | `epic:multigame` | P0 | 1/9 | 11% | Auditoria completada; implementació pendent |
-| 2 | INFRA — Infraestructura i persistència | `epic:infrastructure` | P0 | 0/8 | 0% | Pendent de verificació |
+| 2 | INFRA — Infraestructura i persistència | `epic:infrastructure` | P0 | 1/8 | 13% | Decisió de persistència completada; inventari i migració pendents |
 | 2 | SEC — Seguretat i privacitat | `epic:security` | P0 | 0/8 | 0% | Pendent de verificació |
 | 3 | OWNER — Owner UI i monitoratge | `epic:owner` | P0 | 0/8 | 0% | Pendent de verificació |
 | 4 | I18N — Internacionalització | `epic:i18n` | P1 | 0/8 | 0% | Pendent de verificació |
@@ -58,7 +58,7 @@ La documentació actual descriu SQLite, backend + player-ui + master-ui, game ID
 | 8 | AI — Integració i consum d’IA del Master | `epic:ai-usage` | P0 de llançament | 0/8 | 0% | Pendent de verificació |
 | Posterior | MON — Monetització futura | `epic:monetization` | Futur | 0/7 | 0% | Ajornada |
 
-**Progrés 1.0:** 2/76 tasques (3%). **Monetització futura:** 0/7 tasques (0%, ajornada).
+**Progrés 1.0:** 3/76 tasques (4%). **Monetització futura:** 0/7 tasques (0%, ajornada).
 
 La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’han d’atendre des del primer canvi que els afecti. No cal esperar una fase completa per resoldre dependències imprescindibles. AI és deliberadament l’última fase abans del llançament públic.
 
@@ -84,7 +84,7 @@ La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’ha
 - Objectiu i criteri de tancament: Cada Master pot tenir com a màxim una partida no terminal; diferents Masters poden jugar simultàniament. La partida és temporal.
 
 - [x] **GAME-01** — Auditar el suport existent de gameId, recuperació, persistència i Socket.IO; detectar estat compartit i accessos sense autoritzar. Evidència: [auditoria estàtica i pla de transició](docs/multigame-access-audit.md), 2026-12-23; resolució i validació funcional pendents.
-- [ ] **GAME-02** — Associar cada partida al Master propietari i garantir atòmicament una única partida activa per Master (incloent lobby i generació).
+- [ ] **GAME-02** — Associar cada partida al Master propietari i garantir atòmicament una única partida activa per Master (incloent lobby i generació). Dependència tècnica: coordinar INFRA-01/03 abans d'implementar el model físic.
 - [ ] **GAME-03** — Adaptar REST i Socket.IO a l’aïllament per partida, autorització del propietari i concurrència.
 - [ ] **GAME-04** — Crear/validar l’accés per codi, enllaç i QR, nom temporal de participant i recuperació de sessió sense compte.
 - [ ] **GAME-05** — Adaptar master-ui i player-ui a la selecció de la partida i la reconnexió; evitar filtracions entre partides.
@@ -100,7 +100,7 @@ La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’ha
 - Objectiu i criteri de tancament: Infraestructura operable i amb costos controlats, apta per a múltiples Masters.
 
 - [ ] **INFRA-01** — Inventariar recursos, desplegaments i límits actuals; establir pressupost i objectius operatius.
-- [ ] **INFRA-02** — Comparar SQLite i PostgreSQL, incloent concurrència, migracions, cost i persistència; documentar la decisió.
+- [x] **INFRA-02** — Comparar SQLite i PostgreSQL, incloent concurrència, migracions, cost i persistència; documentar la decisió. Evidència: [decisió PostgreSQL/Neon i comparativa](docs/persistence-architecture.md), 2026-12-23. Aprovada per l'Owner; inventari i migració pendents.
 - [ ] **INFRA-03** — Implementar l’estratègia de persistència seleccionada amb migracions i compatibilitat amb les partides existents.
 - [ ] **INFRA-04** — Definir entorns local, preproducció i producció; separar configuració, dades i secrets.
 - [ ] **INFRA-05** — Fer robusta la concurrència de generació, cues i backpressure, sense prometre una capacitat no mesurada.
@@ -233,6 +233,8 @@ La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’ha
 - Monetització (MON) queda fora de la 1.0. No obrir fase premium fins a acordar-la amb l’Owner.
 
 ## Registre de decisions
+
+- 2026-12-23 — INFRA-02: PostgreSQL gestionat amb Neon, projecte independent per Cluedo AI; model relacional + JSONB, migracions versionades i connector com a suport operatiu, no font de veritat. Inventari INFRA-01 i migració INFRA-03 abans de GAME-02; SQLite continua actiu fins a transició segura autoritzada. [Decisió](docs/persistence-architecture.md).
 
 - 2026-12-23 — AUTH-01: Clerk com a proveïdor gestionat de Cluedo AI amb directori d'usuaris i sessions propi; Google i correu inicialment, Apple/Microsoft futurs. Identitat de compte interna independent; SQLite es manté fins a INFRA-02/03. Activació posterior coordinada amb GAME-01/02/03 i proves; no canvia el joc actual.
 
