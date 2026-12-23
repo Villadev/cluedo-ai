@@ -93,6 +93,7 @@ Each service has an app-specific Dockerfile using the repository root as the bui
 - [Environment separation (INFRA-04)](docs/environment-separation.md): approved environment design, current local-to-production risk, isolation requirements and deferred staging activation.
 - [Generation concurrency (INFRA-05)](docs/generation-concurrency.md): bounded FIFO admission, cancellation, backpressure and operational limits.
 - [Infrastructure monitoring (INFRA-06)](docs/infrastructure-monitoring.md): health endpoints, metrics, alert thresholds and activation runbook.
+- [Backup, recovery and data retention (INFRA-07)](docs/backup-recovery-retention.md): verified Neon recovery window, restore runbook and lifecycle coordination; recovery exercise pending.
 - [AI generation](docs/generation-luna.md): model selection, generation pipeline, recovery, cost and validation.
 
 Changes should be made on dedicated branches from `main` and submitted through pull requests.
