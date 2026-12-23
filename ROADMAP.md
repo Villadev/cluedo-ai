@@ -5,7 +5,7 @@ Actualització inicial: 2026-12-23. Document viu i font de veritat del progrés 
 ## Visió i principis acordats
 
 - Prioritzar adopció i qualitat abans que ingressos. Versió 1.0 gratuïta, sense publicitat ni pagaments propis.
-- Només Master i Owner tenen compte; els participants juguen sense registre i amb sessió temporal.
+- Només Master i Owner tenen compte; els participants juguen sense registre i amb sessió temporal. Clerk serà el proveïdor d'identitat, amb una aplicació independent per Cluedo AI, sense comptes ni sessions compartits amb altres productes. Vegeu [AUTH-01](docs/authentication-architecture.md).
 - Una sola partida activa per Master, múltiples Masters simultanis. Finalització o abandonament implica cancel·lar feina pendent i eliminar les dades detallades de la partida; conservar només mètriques mínimes (sense noms de participants, narrativa, missatges ni secrets).
 - La UI gratuïta permet seleccionar una població i opcions habituals; el backend obté els indrets necessaris i decideix armes i narrativa. Personalització avançada reservada a una futura fase premium.
 - Català, castellà i anglès: la UI de cada usuari és independent de l’idioma narratiu compartit de la partida. Preparar les noves funcionalitats per a i18n des de la fase 1.
@@ -46,7 +46,7 @@ La documentació actual descriu SQLite, backend + player-ui + master-ui, game ID
 
 | Fase | Èpica | Etiqueta | Prioritat | Completades | Progrés | Estat |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| 1 | AUTH — Autenticació del Master | `epic:auth` | P0 | 0/6 | 0% | Pendent de verificació |
+| 1 | AUTH — Autenticació del Master | `epic:auth` | P0 | 1/6 | 17% | Disseny completat; implementació pendent |
 | 1 | GAME — Multipartida i cicle de vida | `epic:multigame` | P0 | 0/9 | 0% | Pendent de verificació |
 | 2 | INFRA — Infraestructura i persistència | `epic:infrastructure` | P0 | 0/8 | 0% | Pendent de verificació |
 | 2 | SEC — Seguretat i privacitat | `epic:security` | P0 | 0/8 | 0% | Pendent de verificació |
@@ -58,7 +58,7 @@ La documentació actual descriu SQLite, backend + player-ui + master-ui, game ID
 | 8 | AI — Integració i consum d’IA del Master | `epic:ai-usage` | P0 de llançament | 0/8 | 0% | Pendent de verificació |
 | Posterior | MON — Monetització futura | `epic:monetization` | Futur | 0/7 | 0% | Ajornada |
 
-**Progrés 1.0:** 0/76 tasques (0%). **Monetització futura:** 0/7 tasques (0%, ajornada).
+**Progrés 1.0:** 1/76 tasques (1%). **Monetització futura:** 0/7 tasques (0%, ajornada).
 
 La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’han d’atendre des del primer canvi que els afecti. No cal esperar una fase completa per resoldre dependències imprescindibles. AI és deliberadament l’última fase abans del llançament públic.
 
@@ -70,7 +70,7 @@ La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’ha
 - Dependències: Cap.
 - Objectiu i criteri de tancament: El Master té un compte segur i pot gestionar la seva identitat i preferències; els participants no necessiten compte.
 
-- [ ] **AUTH-01** — Dissenyar identitat, rols Master/Owner i model de compte; decidir proveïdor d’autenticació sense dependre de ChatGPT.
+- [x] **AUTH-01** — Dissenyar identitat, rols Master/Owner i model de compte; decidir proveïdor d’autenticació sense dependre de ChatGPT. Evidència: [decisió d'arquitectura i validació documental](docs/authentication-architecture.md), 2026-12-23. Clerk independent per projecte; cap integració activa encara.
 - [ ] **AUTH-02** — Implementar registre, inici i tancament de sessió i recuperació de compte.
 - [ ] **AUTH-03** — Implementar sessions segures, renovació, revocació i verificació al backend.
 - [ ] **AUTH-04** — Afegir perfil i preferències del Master (incloent idioma de la interfície quan estigui disponible).
@@ -233,6 +233,8 @@ La seqüència és orientativa: seguretat, persistència, qualitat i i18n s’ha
 - Monetització (MON) queda fora de la 1.0. No obrir fase premium fins a acordar-la amb l’Owner.
 
 ## Registre de decisions
+
+- 2026-12-23 — AUTH-01: Clerk com a proveïdor gestionat de Cluedo AI amb directori d'usuaris i sessions propi; Google i correu inicialment, Apple/Microsoft futurs. Identitat de compte interna independent; SQLite es manté fins a INFRA-02/03. Activació posterior coordinada amb GAME-01/02/03 i proves; no canvia el joc actual.
 
 - 2026-12-23 — Continuïtat en producció: cada increment ha de preservar el joc existent i ser desplegable de manera independent; els fonaments no actius no compten com a funcionalitats acabades.
 
