@@ -1,15 +1,15 @@
 # INFRA-03 — Transició a PostgreSQL / Neon
 
-Data: 2026-12-23. **En curs: implementació funcional i validació local completades; tall de producció pendent.**
+Data: 2026-12-23. **Completat: PostgreSQL actiu a producció, tall verificat el 2026-12-23.**
 Dependències: [INFRA-01](infrastructure-inventory.md), [INFRA-02](persistence-architecture.md), GAME-01. No modifica AUTH ni GAME-02.
 
 ## Infraestructura i decisió de dades
 
 - Projecte Neon independent **Cluedo AI** (`royal-wave-20587874`), PostgreSQL 17, AWS Oregon (`aws-us-west-2`), organització en pla Free, compute inicial 0,25 CU.
 - Branca arrel `production` (`br-restless-truth-bfq680m2`) i branca de validació `infra-03-validation` (`br-muddy-band-bfrvr9z7`), BD `cluedo`.
-- La migració 001 s'ha aplicat a les branques de validació i production, aquesta darrera amb autorització explícita de l'Owner el 2026-12-23. Verificat checksum 4fe707c754aa4c92a390a3c25f6b7ee9e87ec3a6f73167513d9f0f503d0c662b i zero partides en ambdues branques. No s'ha recuperat ni exposat cap credencial.
+- La migració 001 s'ha aplicat a les branques de validació i production, aquesta darrera amb autorització explícita de l'Owner el 2026-12-23. Verificat checksum 4fe707c754aa4c92a390a3c25f6b7ee9e87ec3a6f73167513d9f0f503d0c662b i zero partides en ambdues branques abans del tall. Els secrets d’aplicació s'han desat a Render sense publicar-los al Git ni al xat.
 - L'Owner ha confirmat començar de zero. No s'han llegit/copiat dades reals ni s'han eliminat fitxers, partides, secrets o recursos de producció. No cal importar les partides actuals, però l'importador opcional conserva compatibilitat del JSON legacy en proves i per una recuperació autoritzada.
-- No s'ha modificat Render, no s'ha contractat cap pla de pagament i cap branca de Neon s'ha connectat al joc. Les quotes reals i la latència de Neon encara s'han de validar.
+- El backend de Render usa Neon production amb el rol `cluedo_app` (lectura/escriptura, no administrador ni permisos CREATE/TRUNCATE sobre games). No s'ha contractat cap pla de pagament. Les quotes reals, càrrega i latència de Neon encara s'han de validar.
 
 ## Fonaments implementats
 
@@ -31,7 +31,7 @@ Dependències: [INFRA-01](infrastructure-inventory.md), [INFRA-02](persistence-a
 
 - Typecheck i build del backend superats. GitHub Actions del canvi funcional [51366405114](https://github.com/Villadev/cluedo-ai/actions/runs/51366405114) superat.
 - 39 proves de backend superades, incloses 36 originals, dues de configuració i persistència real i una de fallada d’escriptura sense emetre esdeveniments amb PostgreSQL 17.12 local. La prova comprova migracions repetibles, importació amb checkpoint fictici, equivalència, persistència entre instàncies de repositori, independència entre partides, col·lisió concurrent, rollback i no ressuscitar una partida eliminada.
-- DDL 001 executat a Neon de validació i production, checksum registrat i zero files. No equival a executar el backend contra Neon. CI configura PostgreSQL 17 descartable en el workflow de backend.
+- DDL 001 executat a Neon de validació i production, checksum registrat i zero files abans del tall. La validació de runtime real a Neon es documenta a l'apartat de producció. CI configura PostgreSQL 17 descartable en el workflow de backend.
 - Prova addicional de runtime real (HTTP Express + Socket.IO client) amb els dos motors: base SQLite amb esquema antic, dos jocs independents, incorporacions concurrents, codi i reconnexió, recuperació després de fallada de ronda amb fixtures, pistes idempotents, pregunta IA simulada, acusació/resolució, reset i esborrat, lectura amb connexió nova, conflicte de versió i cancel·lació de generació pendent. Cap crida real OpenAI. UI sense canvis; compilacions Angular no executades, contractes verificats per les proves de runtime. CI ampliada a ambdós motors.
 
 ## Ús de validació
@@ -46,11 +46,19 @@ TEST_RUNTIME_DRIVER=postgres npm run test:runtime  # TEST_POSTGRES_URL local, cl
 ```
 `POSTGRES_MIGRATION_URL` no és la variable actual del joc. No configurar-la a Render per activar el joc. URL directa per migracions i URL pooled (rol d’aplicació) per runtime. Conservar les credencials fora del Git i no publicar traces SQL amb payloads.
 
-## Tall de producció (pendent d'autorització)
+## Procediment de tall de producció (executat)
 
 1. Verificar CI de la PR i establir una finestra sense partides actives abans de fusionar, ja que Render desplega automàticament i SQLite és efímer.
-2. L'esquema 001 ja s'ha aplicat a production Neon amb autorització de l'Owner, checksum correcte i zero files. Pendent crear el rol d'aplicació separat amb CONNECT a cluedo, USAGE a public i SELECT/INSERT/UPDATE/DELETE sobre games; no propietari ni rol de migració. Secret exclusivament a Render, mai Git ni xat.
+2. L'esquema 001 ja s'ha aplicat a production Neon amb autorització de l'Owner, checksum correcte i zero files. El rol d'aplicació separat `cluedo_app` té lectura i escriptura de dades al schema public de cluedo, no és propietari ni administrador. Secret exclusivament a Render, mai Git ni xat.
 3. Amb el backend compatible a main, configurar `PERSISTENCE_DRIVER=postgres` i `POSTGRES_URL` simultàniament en Render backend, no a les UI. No configurar `POSTGRES_MIGRATION_URL` al runtime. El canvi de configuració pot provocar un desplegament; confirmar abans. Comprovar /health, crear partida sintètica autoritzada i verificar persistència/reconnexió i salut després del deploy. No fer crides OpenAI amb cost.
 4. Si hi ha escriptures PostgreSQL noves, no tornar al fitxer SQLite antic: cal recuperació coherent i verificar versions. Abans d'activar, el rollback consisteix a continuar SQLite. No eliminar SQLite ni historial Git.
 
-El progrés de l'èpica INFRA es manté en 2/8 (25%) fins a validar el tall. El codi i les proves locals permeten preparar la PR, però no s'ha activat PostgreSQL al backend de Render.
+## Evidència del tall a producció (2026-12-23)
+
+- [PR #194](https://github.com/Villadev/cluedo-ai/pull/194) fusionada a main (`52418918222778a6673e4e69c06ad56d68268282`). [CI final](https://github.com/Villadev/cluedo-ai/actions/runs/51366875611) superat.
+- Variables `PERSISTENCE_DRIVER=postgres` i `POSTGRES_URL` configurades exclusivament a Render backend, sense eliminar les variables prèvies ni configurar credencial de migració. Connexió pooled xifrada del rol cluedo_app.
+- Render backend, player-ui i master-ui en estat `live` amb el commit de fusió; desplegament backend `dep-dclug4bncjis73bj900g`. `/health` respon `success: true`, `status: ok`.
+- Prova sintètica identificada com **PROVA INFRA-03 — persistència (sense IA)**: POST /game HTTP 200, lectura posterior de la mateixa partida; fila Neon a LOBBY versió 1. Incorporació d'un jugador fictici mitjançant player-ui; recàrrega de la UI recupera el lobby. Neon confirma versió 2 i un participant. No s'ha generat el cas, no hi ha crides OpenAI reals ni s'han eliminat partides de producció. La partida de prova queda identificada per a una neteja explícitament autoritzada.
+- La validació de producció cobreix salut, escriptura, lectura, incorporació i recuperació de sessió. No és una partida completa d'IA, ni prova de restauració, càrrega o reinici forçat del servei. Les validacions de càrrega, monitoratge i recuperació queden a INFRA-05/06/07/08.
+
+INFRA-03 completada; progrés proposat INFRA 3/8 (38%) i global 5/76 (7%) amb la fusió del tancament documental.
