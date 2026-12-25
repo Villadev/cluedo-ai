@@ -11,7 +11,14 @@ interface TrackingSnapshot {
   roundNumber: number;
   game: { maxRounds: number };
   players: { id: string; nickname: string; type: string; askedThisRound: boolean; accusedThisRound: boolean; isEliminated?: boolean }[];
-  clues: { id: string; text: string; roundNumber: number; publication?: { roundNumber: number; sequenceId?: number } }[];
+  clues: {
+    id: string;
+    text: string;
+    type: 'witness' | 'evidence' | 'contradiction' | 'rumor';
+    isTrue: boolean;
+    roundNumber: number;
+    publication?: { roundNumber: number; sequenceId?: number };
+  }[];
 }
 
 @Component({
@@ -40,7 +47,14 @@ interface TrackingSnapshot {
               <button type="button" (click)="forceRound(id)" [disabled]="advancing() || publishingClueId() !== null">
                 {{ advancing() ? 'Avançant…' : game.roundNumber >= game.game.maxRounds ? 'Finalitzar partida' : 'Forçar ronda' }}
               </button>
+              <button type="button" class="publish-next"
+                (click)="publishNextClue(id)" [disabled]="!nextClue() || publishingClueId() !== null || advancing()">
+                {{ publishingClueId() && publishingClueId() === nextClue()?.id ? 'Enviant…' : 'Revelar pista següent' }}
+              </button>
+              @if (!nextClue()) { <p class="clue-help">No queden pistes pendents.</p> }
             }
+            <p class="clue-status" role="status">{{ clueStatus() }}</p>
+            @if (clueError()) { <p role="alert">{{ clueError() }}</p> }
             @if (actionError()) { <p role="alert">{{ actionError() }}</p> }
           </section>
         } @else if (snapshot() === null) {
@@ -55,29 +69,48 @@ interface TrackingSnapshot {
           <div class="chat"><app-chat-view [gameId]="id" /></div>
           <section class="surface-panel panel clues" aria-labelledby="clues-title" tabindex="0">
             <h2 id="clues-title">Pistes</h2>
-            @if (clueError()) { <p class="text-red-600" role="alert">{{ clueError() }}</p> }
             @for (group of clueGroups(); track group.round) {
-              <h3>Ronda {{ group.round }}</h3>
-              <ol>
-                @for (clue of group.entries; track clue.id) {
-                  <li>
-                    <strong>
-                      @if (clue.publication; as publication) {
-                        Publicada a la ronda {{ publication.roundNumber }}
-                      } @else {
-                        Pendent
-                      }
-                    </strong>
-                    <p>{{ clue.text }}</p>
-                    @if (!clue.publication && snapshot()?.state === 'PLAYING') {
-                      <button type="button" class="publish-clue"
-                        (click)="publishClue(id, clue.id)" [disabled]="publishingClueId() !== null || advancing()">
-                        {{ publishingClueId() === clue.id ? 'Enviant…' : 'Enviar ara' }}
-                      </button>
+              <div class="clue-round" [class.current]="group.round === snapshot()?.roundNumber">
+                <h3>
+                  <button type="button" class="round-toggle"
+                    [attr.aria-expanded]="isClueRoundOpen(group.round)"
+                    [attr.aria-controls]="'clue-round-' + group.round" (click)="toggleClueRound(group.round)">
+                    <span>Ronda {{ group.round }} @if (group.round === snapshot()?.roundNumber) { · Actual }</span>
+                    <span class="clue-help">Pendents: {{ group.pending }} · Enviades: {{ group.entries.length - group.pending }}</span>
+                  </button>
+                </h3>
+                <div [id]="'clue-round-' + group.round" [hidden]="!isClueRoundOpen(group.round)">
+                  <ol>
+                    @for (clue of group.entries; track clue.id; let index = $index) {
+                      <li>
+                        <h4>{{ clueLabels[clue.type]?.title ?? 'Pista' }}</h4>
+                        <strong>
+                          @if (clue.publication; as publication) {
+                            Publicada a la ronda {{ publication.roundNumber }}
+                          } @else if (clue.sent) {
+                            Enviada. Actualitzant…
+                          } @else {
+                            Pendent
+                          }
+                        </strong>
+                        <p>{{ clue.text }}</p>
+                        <p class="clue-help">Prevista per a la ronda {{ clue.roundNumber }}.
+                          @if (clue.isTrue === true) { Pista veraç. }
+                          @if (clue.isTrue === false) { Pista enganyosa. }
+                          {{ clueLabels[clue.type]?.guidance }}
+                        </p>
+                        @if (!clue.sent && snapshot()?.state === 'PLAYING') {
+                          <button type="button" class="publish-clue"
+                            (click)="publishClue(id, clue.id)" [disabled]="publishingClueId() !== null || advancing()"
+                            [attr.aria-label]="'Enviar ara la pista ' + (index + 1) + ' de la ronda ' + group.round">
+                            {{ publishingClueId() === clue.id ? 'Enviant…' : 'Enviar ara' }}
+                          </button>
+                        }
+                      </li>
                     }
-                  </li>
-                }
-              </ol>
+                  </ol>
+                </div>
+              </div>
             } @empty {
               <p>Encara no hi ha pistes preparades.</p>
             }
@@ -98,7 +131,21 @@ interface TrackingSnapshot {
     summary { cursor: pointer; margin-bottom: .75rem; }
     .columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
     .clues { max-height: 80vh; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
-    .clues ol { list-style: none; padding: 0; }
+    .clues ol { list-style: none; margin: 0; padding: .65rem; }
+    .clue-round { border: 1px solid var(--surface-border); border-radius: .65rem; margin-top: .75rem; }
+    .clue-round.current { border-color: var(--brand-accent-text); }
+    .clue-round h3, .clue-round h4 { margin: 0; font-size: 1rem; }
+    .clue-round h4 { margin-bottom: .25rem; }
+    button.round-toggle { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: .35rem .75rem; width: 100%; min-height: 44px; border: 0; text-align: left; color: var(--text-color); }
+    .round-toggle:enabled:hover { background: var(--surface-border); }
+    .round-toggle::after { content: ''; width: .45rem; height: .45rem; border: solid currentColor;
+      border-width: 0 2px 2px 0; transform: rotate(45deg); margin-inline-end: .15rem; }
+    .round-toggle[aria-expanded='true']::after { transform: rotate(225deg); }
+    .clue-help { color: var(--text-color-secondary); font-size: .85rem; }
+    .clue-status:empty { margin: 0; }
+    button.publish-next { min-height: 44px; margin: .35rem .25rem; color: var(--brand-accent-text); }
+    button.publish-next:enabled:hover { background: var(--brand-accent-surface); }
     .clues li { padding: .7rem; border: 1px solid var(--surface-border); border-radius: .65rem; background: var(--surface-overlay); }
     .clues li + li { margin-top: .55rem; }
     .clues strong { color: var(--brand-accent-text); font-family: var(--brand-mono); font-size: .8rem; }
@@ -125,6 +172,15 @@ export class ChatHistoryPageComponent {
   protected readonly advancing = signal(false);
   protected readonly actionError = signal('');
   protected readonly clueError = signal('');
+  protected readonly clueStatus = signal('');
+  private readonly sentClues = signal<{ gameId: string; ids: ReadonlySet<string> } | null>(null);
+  private readonly roundOverrides = signal<{ gameId: string | null; rounds: Record<number, boolean> } | null>(null);
+  protected readonly clueLabels: Partial<Record<TrackingSnapshot['clues'][number]['type'], { title: string; guidance: string }>> = {
+    witness: { title: 'Testimoni o coartada', guidance: 'Contrasta la declaració amb altres testimonis o proves.' },
+    evidence: { title: 'Prova del cas', guidance: 'Compara la informació amb les coartades i la resta de proves.' },
+    contradiction: { title: 'Contradicció', guidance: 'Contrasta les versions dels fets que no coincideixen.' },
+    rumor: { title: 'Rumor', guidance: 'Verifica la informació abans de treure’n conclusions.' }
+  };
   protected readonly publishingClueId = signal<string | null>(null);
   protected readonly refresh = new Subject<void>();
   protected readonly snapshot = toSignal(toObservable(this.gameId).pipe(
@@ -158,21 +214,50 @@ export class ChatHistoryPageComponent {
     const snapshot = this.snapshot();
     if (!snapshot) return [];
     const rounds = [...new Set(snapshot.clues.map(clue => clue.roundNumber))].sort((a, b) => a - b);
-    return rounds.map(round => ({
-      round,
-      entries: snapshot.clues.filter(clue => clue.roundNumber === round).sort((a, b) => {
-        if (!!a.publication !== !!b.publication) return a.publication ? -1 : 1;
-        return (a.publication?.sequenceId ?? Number.MAX_SAFE_INTEGER)
-          - (b.publication?.sequenceId ?? Number.MAX_SAFE_INTEGER);
-      })
-    }));
+    const sentClues = this.sentClues();
+    const confirmedIds = sentClues?.gameId === this.gameId() ? sentClues.ids : undefined;
+    return rounds.map(round => {
+      const entries = snapshot.clues.filter(clue => clue.roundNumber === round)
+        .map(clue => ({ ...clue, sent: !!clue.publication || !!confirmedIds?.has(clue.id) }))
+        .sort((a, b) => {
+          if (a.sent !== b.sent) return a.sent ? -1 : 1;
+          return (a.publication?.sequenceId ?? Number.MAX_SAFE_INTEGER)
+            - (b.publication?.sequenceId ?? Number.MAX_SAFE_INTEGER);
+        });
+      return { round, entries, pending: entries.filter(clue => !clue.sent).length };
+    });
   });
+  protected readonly nextClue = computed(() =>
+    this.clueGroups().flatMap(group => group.entries).find(clue => !clue.sent)
+  );
+
+  protected isClueRoundOpen(round: number): boolean {
+    const overrides = this.roundOverrides();
+    const override = overrides?.gameId === this.gameId() ? overrides?.rounds[round] : undefined;
+    return override ?? round === this.snapshot()?.roundNumber;
+  }
+
+  protected toggleClueRound(round: number): void {
+    const gameId = this.gameId();
+    const open = !this.isClueRoundOpen(round);
+    this.roundOverrides.update(previous => ({
+      gameId,
+      rounds: { ...(previous?.gameId === gameId ? previous?.rounds : undefined), [round]: open }
+    }));
+  }
+
+  protected publishNextClue(gameId: string): void {
+    const clue = this.nextClue();
+    if (clue) this.publishClue(gameId, clue.id);
+  }
 
   protected publishClue(gameId: string, clueId: string): void {
-    if (this.snapshot()?.state !== 'PLAYING' || this.publishingClueId() || this.advancing()) return;
+    if (this.snapshot()?.state !== 'PLAYING' || this.publishingClueId() || this.advancing()
+      || !this.clueGroups().some(group => group.entries.some(clue => clue.id === clueId && !clue.sent))) return;
 
     this.publishingClueId.set(clueId);
     this.clueError.set('');
+    this.clueStatus.set('');
     const errorMessage = 'No s’ha pogut enviar la pista.';
     this.api.publishClue(gameId, clueId).pipe(
       finalize(() => {
@@ -181,7 +266,16 @@ export class ChatHistoryPageComponent {
       })
     ).subscribe({
       next: response => {
-        if (!response.success) this.clueError.set(response.error || errorMessage);
+        if (!response.success) {
+          this.clueError.set(response.error || errorMessage);
+          return;
+        }
+        // Keep the sent clue out of the pending queue while the debug snapshot catches up.
+        this.sentClues.update(previous => ({
+          gameId,
+          ids: new Set([...(previous?.gameId === gameId ? previous.ids : []), clueId])
+        }));
+        this.clueStatus.set('Pista enviada al xat dels participants.');
       },
       error: error => this.clueError.set(error.error?.error || errorMessage)
     });
